@@ -22,6 +22,10 @@ internal static class ProgramTransportTestHost
         + ProcessTerminationPolicy.NormalGraceTimeout
         + TimeSpan.FromSeconds(15);
 
+    internal static ExcelController CreateController() =>
+        new(launcher: new ProductProcessLauncher(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            @"..\..\..\..\..\src\ExcelMcp.McpServer\bin\Release\net10.0-windows\Sbroenne.ExcelMcp.McpServer.exe")), []));
+
     public static async Task<(McpClient Client, Task ServerTask)> StartAsync(
         Pipe clientToServerPipe,
         Pipe serverToClientPipe,
@@ -29,9 +33,7 @@ internal static class ProgramTransportTestHost
         string clientName,
         Func<ServiceBridge.IServiceBridgeBackend>? serviceFactory = null)
     {
-        serviceFactory ??= () => new ServiceBridge.ExcelControllerBackend(new ExcelController(
-            launcher: new ProductProcessLauncher(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-                @"..\..\..\..\..\src\ExcelMcp.McpServer\bin\Release\net10.0-windows\Sbroenne.ExcelMcp.McpServer.exe")), [])));
+        serviceFactory ??= () => new ServiceBridge.ExcelControllerBackend(CreateController());
         var serverTask = Program.RunAsync([], clientToServerPipe, serverToClientPipe, cancellationToken, serviceFactory);
         var client = await ConnectClientWithRetryAsync(clientToServerPipe, serverToClientPipe, cancellationToken, clientName);
 

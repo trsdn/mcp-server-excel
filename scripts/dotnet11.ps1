@@ -67,4 +67,4 @@ finally {
     $env:DOTNET_ROOT = $previousDotnetRoot
 }
 
-$global:LASTEXITCODE = $dotnetExitCode
+exit $dotnetExitCode

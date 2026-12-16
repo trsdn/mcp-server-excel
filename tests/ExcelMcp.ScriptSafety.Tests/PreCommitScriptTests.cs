@@ -11,6 +11,17 @@ public sealed class PreCommitScriptTests
 {
     private static readonly string RepoRoot = FindRepoRoot();
 
+    [Fact]
+    public async Task DotnetWrapper_PropagatesFailedBuildExitCode()
+    {
+        var result = await new ScriptTestProcess(RepoRoot).RunAsync(
+            "pwsh", ["-NoProfile", "-File", "scripts/dotnet11.ps1", "build", "missing-project.csproj", "--no-restore"],
+            TimeSpan.FromSeconds(30));
+
+        Assert.Contains("MSB1009", result.Output + result.Error, StringComparison.Ordinal);
+        Assert.NotEqual(0, result.ExitCode);
+    }
+
     [Theory]
     [InlineData("src/ExcelMcp.Core/Commands/Range/RangeCommands.cs", true, true)]
     [InlineData("docs/reference/report-formatting.md", true, false)]

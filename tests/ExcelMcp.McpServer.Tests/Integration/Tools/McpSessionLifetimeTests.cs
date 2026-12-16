@@ -6,6 +6,7 @@ using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.McpServer.ServiceBridge;
 using Sbroenne.ExcelMcp.Service;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 using Xunit.Abstractions;
 using Excel = Microsoft.Office.Interop.Excel;
@@ -18,8 +19,20 @@ namespace Sbroenne.ExcelMcp.McpServer.Tests.Integration.Tools;
 [Trait("Layer", "McpServer")]
 [Trait("Feature", "SessionLifetime")]
 [Trait("RequiresExcel", "true")]
-public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
+public sealed class McpSessionLifetimeTests(ITestOutputHelper output) : IDisposable
 {
+    private readonly TestRunExcelLeftoverCheck _readers = new();
+
+    public void Dispose()
+    {
+        // Opening an existing file can leave Office draining after Quit. Verify the
+        // actual reader exit here, including readers in a separate worker process.
+        using (_readers)
+        {
+            Assert.Empty(_readers.FindRemaining(ProcessTerminationPolicy.NormalGraceTimeout));
+        }
+    }
+
     [Fact]
     public async Task CancelledStartup_ShutdownLeavesPendingWorkbookAndReportsIt()
     {
@@ -91,10 +104,12 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
             });
             Assert.True(opened.Success, opened.ErrorMessage);
             using var session = JsonDocument.Parse(opened.Result!);
+            var readerId = session.RootElement.GetProperty("sessionId").GetString()!;
+            _readers.Record(Assert.IsType<ExcelProcessIdentity>(reader.SessionManager.GetSessionProcessIdentity(readerId)));
             var values = await reader.ProcessAsync(new ServiceRequest
             {
                 Command = "range.get-values",
-                SessionId = session.RootElement.GetProperty("sessionId").GetString(),
+                SessionId = readerId,
                 Args = """{"sheetName":"Sheet1","rangeAddress":"A1"}"""
             });
             Assert.True(values.Success, values.ErrorMessage);
@@ -307,7 +322,9 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
         using var readerShutdown = new CancellationTokenSource();
         var readerInput = new Pipe();
         var readerOutput = new Pipe();
-        var reader = await ProgramTransportTestHost.StartAsync(readerInput, readerOutput, readerShutdown.Token, "PersistenceReader");
+        using var controller = ProgramTransportTestHost.CreateController();
+        var reader = await ProgramTransportTestHost.StartAsync(readerInput, readerOutput, readerShutdown.Token,
+            "PersistenceReader", () => new ExcelControllerBackend(controller));
         string? attachedId = null;
         try
         {
@@ -339,6 +356,7 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
                 attachedId = null;
             }
             var opened = await CallAsync(reader.Client, "file", new() { ["action"] = "open", ["file_path"] = path });
+            _readers.Record(Assert.Single(controller.ExcelProcesses));
             var values = await CallAsync(reader.Client, "range_read", new()
             {
                 ["action"] = "get-values",

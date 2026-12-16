@@ -196,7 +196,7 @@ function Get-ValidationPlan {
                 if ($owner -eq 'SkillGeneration') { Add-Owner Packaging; break }
                 if ($owner -notin $allOwners) { throw "No validation mapping for $path." }
                 $excelTransport = $owner -eq 'McpServer' -and
-                    $file -match '^Integration/Tools/(ExcelFileToolProtocolRegressionTests|McpProcessOwnershipTests|McpServerSmokeTests|McpSessionLifetimeTests|SharePointWorkbookTests|McpIntegrationTestBase|McpOwnedExcelProcesses|McpProgramTransportFixture|McpResponseAssertions|ProgramTransportTestHost)(?:\.[^/]+)?\.cs$'
+                    $file -match '^Integration/Tools/(ExcelFileToolProtocolRegressionTests|McpDecisionExecutionTests|McpProcessOwnershipTests|McpServerSmokeTests|McpSessionLifetimeTests|SharePointWorkbookTests|McpIntegrationTestBase|McpOwnedExcelProcesses|McpProgramTransportFixture|McpResponseAssertions|ProgramTransportTestHost)(?:\.[^/]+)?\.cs$'
                 if ($owner -eq 'Service' -and
                     $file -match '^PersistentServiceWindowTests(?:\.[A-Za-z0-9]+)*\.cs$') {
                     $class = 'PersistentServiceWindowTests'
@@ -218,7 +218,7 @@ function Get-ValidationPlan {
                 Add-Filter Fast CLI 'Feature=Telemetry'; Add-Filter Fast McpServer 'Feature=Telemetry'; break
             }
             '^tests/Shared/' { Add-Shared $allOwners; break }
-            '^(tools/ExcelMcp\.Build/|build\.ps1$|tests/strict\.runsettings$|scripts/(Get-ValidationPlan|Get-CiValidationPlan|Build-CiInputs|Invoke-BuildTool|Invoke-NativeCommand|ValidationExecution|Invoke-ExcelFreeTests|Invoke-ExcelTests|Get-ExcelTestGroups|Invoke-TestStage|Test-CiCompletion|pre-commit)\.ps1$|\.github/workflows/ci\.yml$)' {
+            '^(tools/ExcelMcp\.Build/|build\.ps1$|tests/strict\.runsettings$|scripts/(dotnet11|Get-ValidationPlan|Get-CiValidationPlan|Build-CiInputs|Invoke-BuildTool|Invoke-NativeCommand|ValidationExecution|Invoke-ExcelFreeTests|Invoke-ExcelTests|Get-ExcelTestGroups|Invoke-TestStage|Test-CiCompletion|pre-commit)\.ps1$|\.github/workflows/ci\.yml$)' {
                 Add-Filter Tooling ScriptSafety 'Feature=PreCommit'; break
             }
             '^\.editorconfig$' {

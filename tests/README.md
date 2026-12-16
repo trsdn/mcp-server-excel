@@ -835,10 +835,16 @@ infer ownership from all Excel processes started since a test began, or close
 existing Excel instances to prepare a fixture. An independently opened workbook
 must survive successful and failed teardown.
 
+The MCP session-lifetime tests also track the Excel instance used to reopen a
+file and check its saved contents, including readers owned by a separate worker.
+They verify its actual exit within `ProcessTerminationPolicy.NormalGraceTimeout`:
+Office can still be shutting down after `Quit` returns. This does not extend
+the run-level check or authorize terminating an instance.
+
 Core, ComInterop, Service, and in-process MCP test hosts also run a run-level
 check (`TestRunExcelLeftoverCheck`). It keeps the original process handle of every
 Excel process the product starts during the run and, before results are
-reported, waits up to 15 seconds for each to exit. Any that remain fail the run
+reported, waits up to 15 seconds in total for them to exit. Any that remain fail the run
 and are named in the error; they are marked so the product's own exit handling
 also leaves them running for inspection. This does not cover a separate CLI
 background service started by a client test.
