@@ -251,6 +251,59 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
             await ProgramTransportTestHost.StopAsync(host.Client, input, outputPipe, host.ServerTask, output, shutdown);
         }
 
+        // Shutdown hands the unsaved workbook over in a visible Excel. Attaching and closing it later
+        // leaves that Excel running, so keep a reference to quit exactly this instance afterwards.
+        var handedOver = discard ? null : HandedOverExcel(path);
+        try
+        {
+            await ReadPersistedAsync(path, discard);
+        }
+        finally
+        {
+            QuitIfEmpty(handedOver);
+        }
+    }
+
+    private static Excel.Application HandedOverExcel(string path)
+    {
+        Excel.Workbook? workbook = null;
+        try
+        {
+            workbook = (Excel.Workbook)System.Runtime.InteropServices.Marshal.BindToMoniker(path);
+            return workbook.Application;
+        }
+        finally
+        {
+            ComUtilities.Release(ref workbook);
+        }
+    }
+
+    private void QuitIfEmpty(Excel.Application? application)
+    {
+        if (application is null)
+            return;
+        Excel.Workbooks? workbooks = null;
+        try
+        {
+            workbooks = application.Workbooks;
+            if (workbooks.Count == 0)
+                application.Quit();
+            else
+                output.WriteLine($"Handed-over Excel still has {workbooks.Count} workbook(s); left running.");
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // Excel already exited.
+        }
+        finally
+        {
+            ComUtilities.Release(ref workbooks);
+            ComUtilities.Release(ref application);
+        }
+    }
+
+    private async Task ReadPersistedAsync(string path, bool discard)
+    {
         using var readerShutdown = new CancellationTokenSource();
         var readerInput = new Pipe();
         var readerOutput = new Pipe();
