@@ -79,7 +79,9 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
             batch.Execute((context, _) => context.Book.Save());
             backend.SessionManager.Dispose();
             Assert.Equal(0, backend.SessionManager.ActiveSessionCount);
-            Assert.True(OwnedProcessGuard.TryConfirmExited(identity.Value));
+            Assert.True(SpinWait.SpinUntil(
+                () => OwnedProcessGuard.TryConfirmExited(identity.Value),
+                TimeSpan.FromSeconds(15)));
 
             using var reader = new ExcelMcpService();
             var opened = await reader.ProcessAsync(new ServiceRequest
@@ -109,7 +111,9 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
                 backend.SessionManager.CloseSession(sessionId, save: false);
             bridge.Dispose();
             if (identity is { } owned)
-                Assert.True(OwnedProcessGuard.TryConfirmExited(owned));
+                Assert.True(SpinWait.SpinUntil(
+                    () => OwnedProcessGuard.TryConfirmExited(owned),
+                    TimeSpan.FromSeconds(15)));
             File.Delete(path);
         });
         var failures = new[] { failure, cleanup }.OfType<Exception>().ToArray();

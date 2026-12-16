@@ -12,6 +12,51 @@ description: >
 If `excelcli` is not on PATH, run this plugin's `bin\start-cli.ps1` by its full
 path with the same arguments.
 
+## Choosing a worksheet
+
+Use known sheet names directly. For an ambiguous rename, copy, move or delete,
+inspect `excelcli decision status`, then call
+`excelcli -q choose -s <id> --goal "<goal>"` (MCP:
+`excel_choose(action:"suggest",workbook_session_id:...,goal:...)`), not UIA.
+Decisions are off by default; enable local settings with
+`excelcli decision enable` or `EXCELMCP_DECISIONS=on`. Configure or inspect them
+with `excelcli decision set --endpoint ... --format ... --model ... --auth ...
+--escalate ...` and `excelcli decision status`; use `disable` or `reset` when
+appropriate.
+
+For several edits, pass 1-10 steps of at most 200 characters. Steps may be
+strings or objects with `text` and optional action `args`; only `text` is sent
+to the model. For example:
+
+```json
+[
+  {"text":"rename Sales","args":{"newName":"FY27 Sales"}},
+  {"text":"move it before Q1","args":{"beforeSheet":"Q1 Sales"}},
+  {"text":"delete the obsolete tab","args":{}}
+]
+```
+
+Pass the array as CLI `--steps '<JSON>'` or MCP `steps:[...]`; execution also
+requires CLI `--execute` or MCP `execute:true`.
+
+`newName` is used by `sheet.rename`, `targetName` by `sheet.copy`, and
+`beforeSheet` or `afterSheet` by `sheet.move`. When applying a plan, add
+`--execute` in the CLI or `execute:true` in MCP. Before any action runs, every
+selected step's args are validated, and every plan step must be selected.
+If any step abstains, nothing executes; do not skip it and continue. Otherwise,
+selected steps execute in order, successful renames are tracked for later steps,
+and execution stops at the first failed operation. It does not undo earlier
+edits; deleting a worksheet removes its contents and may break references.
+Without `--execute` / `execute:true`, the result is advisory only.
+
+With
+`EXCELMCP_DECISIONS=on`, pass `--allow-cloud` (`allow_cloud:true` in MCP) only
+with permission to send goals, worksheet names and steps to the configured
+non-local provider. Loopback needs no cloud flag. Check `data.outcome` and
+each plan step's outcome; when execution is enabled, also check each step's
+`executed`, `result`, and `error`. On abstention, disabled decisions or over
+50 sheets, narrow locally.
+
 ## The routine: about three calls
 
 1. **Open and look** in one batch. Start the batch with `session.open`; later

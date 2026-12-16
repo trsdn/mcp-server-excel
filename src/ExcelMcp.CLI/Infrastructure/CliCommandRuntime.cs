@@ -12,6 +12,9 @@ internal interface ICliRequestClient : IDisposable
 internal interface ICliRequestClientFactory
 {
     Task<ICliRequestClient> ConnectAsync(CancellationToken cancellationToken);
+
+    Task<ICliRequestClient> ConnectForBatchAsync(CancellationToken cancellationToken) =>
+        ConnectAsync(cancellationToken);
 }
 
 internal interface ICliDaemonConnection
@@ -135,9 +138,19 @@ internal sealed class DaemonConnectionAdapter : ICliDaemonConnection
 
 internal sealed class DaemonCliRequestClientFactory : ICliRequestClientFactory
 {
-    public async Task<ICliRequestClient> ConnectAsync(CancellationToken cancellationToken)
+    public Task<ICliRequestClient> ConnectAsync(CancellationToken cancellationToken) =>
+        ConnectCoreAsync(reuseDataConnection: false, cancellationToken: cancellationToken);
+
+    public Task<ICliRequestClient> ConnectForBatchAsync(CancellationToken cancellationToken) =>
+        ConnectCoreAsync(reuseDataConnection: true, cancellationToken: cancellationToken);
+
+    private static async Task<ICliRequestClient> ConnectCoreAsync(
+        bool reuseDataConnection,
+        CancellationToken cancellationToken)
     {
         var client = await DaemonAutoStart.EnsureAndConnectAsync(cancellationToken);
+        if (reuseDataConnection)
+            client.EnableBatchDataConnectionReuse();
         return new ServiceClientAdapter(client);
     }
 

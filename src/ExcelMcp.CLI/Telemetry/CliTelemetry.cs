@@ -23,7 +23,8 @@ internal static class CliTelemetry
         ["session"] = ["create", "open", "save", "close", "list", "test", "discover", "attach",
             "notices", "enable-editing", "enable-connections", "enable-macros"],
         ["batch"] = ["run"],
-        ["list-actions"] = ["run"]
+        ["list-actions"] = ["run"],
+        ["choose"] = ["suggest"]
     };
 
     private static readonly string[] HelpFlags = ["--help", "-h"];

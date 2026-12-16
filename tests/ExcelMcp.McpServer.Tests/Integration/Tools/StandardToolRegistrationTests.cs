@@ -52,6 +52,22 @@ public sealed class StandardToolRegistrationTests(ITestOutputHelper output)
             $"{tool.Name} must advertise readOnlyHint=true."));
         Assert.Equal("attach,close,create,enable-connections,enable-editing,enable-macros,open,save", ActionNames("file"));
         Assert.Equal("discover,list,notices,test", ActionNames("file_read"));
+        Assert.Equal("suggest", ActionNames("excel_choose"));
+        Assert.False(byName["excel_choose"].ProtocolTool.Annotations?.ReadOnlyHint == true);
+        var decisionProperties = byName["excel_choose"].JsonSchema.GetProperty("properties");
+        Assert.False(decisionProperties.GetProperty("allow_cloud").GetProperty("default").GetBoolean());
+        Assert.Equal(0.75, decisionProperties.GetProperty("threshold").GetProperty("default").GetDouble());
+        Assert.False(decisionProperties.GetProperty("execute").GetProperty("default").GetBoolean());
+        var planSteps = decisionProperties.GetProperty("steps");
+        Assert.Contains("array", planSteps.ToString(), StringComparison.Ordinal);
+        Assert.Contains("string", planSteps.ToString(), StringComparison.Ordinal);
+        Assert.Contains("object", planSteps.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("steps", byName["excel_choose"].JsonSchema.GetProperty("required")
+            .EnumerateArray().Select(value => value.GetString()));
+        Assert.Contains("workbook_session_id", byName["excel_choose"].JsonSchema.GetProperty("required")
+            .EnumerateArray().Select(value => value.GetString()));
+        Assert.Contains("goal", byName["excel_choose"].JsonSchema.GetProperty("required")
+            .EnumerateArray().Select(value => value.GetString()));
         Assert.Equal("list", ActionNames("worksheet_read"));
         Assert.Equal("get-settings", ActionNames("calculation_mode_read"));
         Assert.DoesNotContain(
