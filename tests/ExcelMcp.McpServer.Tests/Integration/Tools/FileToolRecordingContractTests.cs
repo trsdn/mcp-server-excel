@@ -485,7 +485,7 @@ public sealed class FileToolRecordingContractTests(
 
         using var result = JsonDocument.Parse(call.JsonResult);
         var session = Assert.Single(result.RootElement.GetProperty("sessions").EnumerateArray());
-        Assert.Equal("pending-native-query", session.GetProperty("sessionId").GetString());
+        Assert.Equal("pending-native-query", session.GetProperty("workbook_session_id").GetString());
         Assert.Equal("dialogOpen", session.GetProperty("excelState").GetString());
         Assert.Equal("dialogOpen", session.GetProperty("blockingReason").GetString());
         Assert.Equal("Check the Excel window and respond there.\nDialog text: The database is unavailable.", session.GetProperty("blockingMessage").GetString());
