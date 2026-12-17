@@ -10,38 +10,38 @@ internal static class AllowedWorkbookAction
         "1-20 approved {label,action,args} objects. Only the goal, unique public labels, actions and completion history go to the model. " +
         "Use range.get-values (sheetName, rangeAddress), range.set-values (also values), range.set-number-format (also formatCode), " +
         "table.read (tableName) or table.toggle-totals (also showTotals boolean). " +
-        "Use one A1 cell or rectangle and literal 2D arrays (up to 10,000 cells); no formulas, files or overwrite options.";
+        "Use each action at most once per target. Use one A1 cell or rectangle and literal 2D arrays (up to 10,000 cells); no formulas, files or overwrite options.";
 
     private const int MaxCells = 10_000;
 
-    internal static ServiceRequest CreateRequest(AllowedAction operation, string sessionId)
+    internal static ServiceRequest CreateRequest(AllowedAction operation, string sessionId, HashSet<string> targets)
     {
         var args = operation.Args;
         switch (operation.Action)
         {
             case "range.get-values":
                 operation.RequireArguments("sheetName", "rangeAddress");
-                ValidateRange(args);
+                ValidateRange(args, operation.Action, targets);
                 break;
             case "range.set-values":
                 operation.RequireArguments("sheetName", "rangeAddress", "values");
-                if (ValidateRange(args) != ValidateMatrix(args.GetProperty("values")))
+                if (ValidateRange(args, operation.Action, targets) != ValidateMatrix(args.GetProperty("values")))
                     throw new ArgumentException("values must match the exact dimensions of rangeAddress.");
                 break;
             case "range.set-number-format":
                 operation.RequireArguments("sheetName", "rangeAddress", "formatCode");
-                ValidateRange(args);
+                ValidateRange(args, operation.Action, targets);
                 var format = Text(args, "formatCode");
                 if (format.Length > 255 || format.Any(char.IsControl))
                     throw new ArgumentException("Use a number format code of 1-255 printable characters.");
                 break;
             case "table.read":
                 operation.RequireArguments("tableName");
-                ValidateTable(args);
+                ValidateTable(args, operation.Action, targets);
                 break;
             case "table.toggle-totals":
                 operation.RequireArguments("tableName", "showTotals");
-                ValidateTable(args);
+                ValidateTable(args, operation.Action, targets);
                 if (args.GetProperty("showTotals").ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                     throw new ArgumentException("showTotals must be a boolean.");
                 break;
@@ -61,15 +61,17 @@ internal static class AllowedWorkbookAction
         return text;
     }
 
-    private static void ValidateTable(JsonElement args)
+    private static void ValidateTable(JsonElement args, string action, HashSet<string> targets)
     {
         var name = Text(args, "tableName");
         if (name.Length > 255 || !(char.IsLetter(name[0]) || name[0] == '_') ||
             name.Any(c => !char.IsLetterOrDigit(c) && c is not ('_' or '.')))
             throw new ArgumentException("Use an exact local tableName with letters, digits, underscores or dots.");
+        if (!targets.Add($"{action}:{name}"))
+            throw new ArgumentException("Use each action at most once per table.");
     }
 
-    private static (int Rows, int Columns) ValidateRange(JsonElement args)
+    private static (int Rows, int Columns) ValidateRange(JsonElement args, string action, HashSet<string> targets)
     {
         var sheet = Text(args, "sheetName");
         if (sheet.Length > 31 || sheet != sheet.Trim() || sheet[0] == '\'' || sheet[^1] == '\'' ||
@@ -83,6 +85,8 @@ internal static class AllowedWorkbookAction
             !RangeHelpers.TryParseCellReference(cells[^1], out var right, out var bottom) ||
             right < left || bottom < top || (long)(bottom - top + 1) * (right - left + 1) > MaxCells)
             throw new ArgumentException("rangeAddress must be one unqualified A1 cell or rectangle of at most 10,000 cells.");
+        if (!targets.Add(FormattableString.Invariant($"{action}:{sheet}:{left}:{top}:{right}:{bottom}")))
+            throw new ArgumentException("Use each action at most once per range.");
         return (bottom - top + 1, right - left + 1);
     }
 

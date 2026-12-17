@@ -82,7 +82,7 @@ public sealed class WorksheetDecisionCandidatesTests
     public void AllowedAction_BindsOnlyTheApprovedArgumentsToTheCurrentSession(string action, string args)
     {
         using var document = JsonDocument.Parse(args);
-        var request = AllowedWorkbookAction.CreateRequest(new AllowedAction("public label", action, document.RootElement), "current");
+        var request = AllowedWorkbookAction.CreateRequest(new AllowedAction("public label", action, document.RootElement), "current", []);
 
         Assert.Equal("current", request.SessionId);
         Assert.Equal(action, request.Command);
@@ -117,6 +117,6 @@ public sealed class WorksheetDecisionCandidatesTests
         using var document = JsonDocument.Parse(args);
         var operation = new AllowedAction("public label", action, document.RootElement);
 
-        Assert.Throws<ArgumentException>(() => AllowedWorkbookAction.CreateRequest(operation, "current"));
+        Assert.Throws<ArgumentException>(() => AllowedWorkbookAction.CreateRequest(operation, "current", []));
     }
 }

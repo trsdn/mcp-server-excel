@@ -113,6 +113,7 @@ are validated locally before inference. Only these exact nested keys are allowed
 | `table.read` | `tableName` |
 | `table.toggle-totals` | `tableName`, `showTotals` (boolean) |
 
+Use each action only once per target (case and absolute cell markers do not distinguish targets).
 Use an exact local worksheet name and one unqualified A1 cell or rectangle,
 or a table name beginning with a letter or underscore and containing only
 letters, digits, underscores and dots. Ranges and inline matrices are limited

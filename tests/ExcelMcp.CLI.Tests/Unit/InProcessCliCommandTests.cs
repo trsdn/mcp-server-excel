@@ -711,8 +711,11 @@ public sealed class InProcessCliCommandTests
         Assert.Equal("failed", Assert.Single(data.GetProperty("steps").EnumerateArray()).GetProperty("outcome").GetString());
     }
 
-    [Fact]
-    public async Task Run_AllowedDisconnectedWriteIsNotReportedAsSafeToRepeat()
+    [Theory]
+    [InlineData("ExcelDisconnected", "unknown")]
+    [InlineData("SessionNotFound", "notExecuted")]
+    [InlineData("ServiceStartup", "notExecuted")]
+    public async Task Run_AllowedWriteDistinguishesDisconnectionFromRejection(string category, string outcome)
     {
         using var server = new DecisionHttpServer();
         using var settings = new DecisionEnvironment(server.Endpoint);
@@ -721,7 +724,7 @@ public sealed class InProcessCliCommandTests
         var factory = new RecordingClientFactory(new ServiceResponse
         {
             Success = false,
-            ErrorCategory = "ExcelDisconnected",
+            ErrorCategory = category,
             ErrorMessage = "The workbook change could not be confirmed."
         });
         var output = new StringWriter();
@@ -735,8 +738,8 @@ public sealed class InProcessCliCommandTests
         Assert.DoesNotContain("Private", Assert.Single(server.RequestBodies), StringComparison.Ordinal);
         Assert.Equal("range.set-values", Assert.Single(factory.Requests).Command);
         using var result = JsonDocument.Parse(output.ToString());
-        Assert.Equal("ExcelDisconnected", result.RootElement.GetProperty("error").GetProperty("category").GetString());
-        Assert.Equal("unknown", result.RootElement.GetProperty("partialState").GetProperty("outcome").GetString());
+        Assert.Equal(category, result.RootElement.GetProperty("error").GetProperty("category").GetString());
+        Assert.Equal(outcome, result.RootElement.GetProperty("partialState").GetProperty("outcome").GetString());
     }
 
     [Fact]
@@ -744,12 +747,17 @@ public sealed class InProcessCliCommandTests
     {
         using var settings = new DecisionEnvironment("https://decision.invalid/");
         const string pair = """{"label":"inspect","action":"table.read","args":{"tableName":"Orders"}}""";
+        const string tableAlias = """{"label":"again","action":"table.read","args":{"tableName":"ORDERS"}}""";
+        const string cell = """{"label":"first","action":"range.set-values","args":{"sheetName":"Summary","rangeAddress":"A1","values":[[1]]}}""";
+        const string cellAlias = """{"label":"again","action":"range.set-values","args":{"sheetName":"SUMMARY","rangeAddress":"$A$1:A1","values":[[1]]}}""";
         const string invalid = """{"label":"write","action":"range.set-values","args":{"sheetName":"Summary","rangeAddress":"A1","values":[["=1+1"]]}}""";
         (string[] Options, string Expected)[] cases =
         [
             (["--allowed", $"[{pair}]", "--step", "remove Summary"], "cannot be combined"),
             (["--allowed", $"[{pair}]", "--steps-json", "-"], "cannot be combined"),
             (["--allowed", $"[{pair},{invalid}]"], "literal"),
+            (["--allowed", $"[{pair},{tableAlias}]"], "once per table"),
+            (["--allowed", $"[{cell},{cellAlias}]"], "once per range"),
             (["--allowed", $"[{pair}]"], "cloud consent")
         ];
         foreach (var (options, expected) in cases)

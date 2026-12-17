@@ -91,7 +91,8 @@ Only `range.get-values`, `range.set-values` (no `overwritePolicy`),
 (`tableName`, `showTotals` boolean) are supported. Use exact local names, one
 A1 cell or rectangle, and only rectangular 2D arrays of literal text, finite
 numbers or booleans (up to 10,000 cells). No formulas, files or session overrides.
-Range writes reject existing content. Never retry an unconfirmed write without checking the workbook.
+Use each action only once per range or table. Range writes reject existing content.
+Never retry an unconfirmed write without checking the workbook.
 
 ## The routine: about three calls
 

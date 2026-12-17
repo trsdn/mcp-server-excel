@@ -80,9 +80,10 @@ internal sealed class WorksheetDecisionRun(
         CancellationToken cancellationToken)
     {
         var requests = new Dictionary<AllowedAction, ServiceRequest>();
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return LocalDecision.RunAllowedAsync(
             goal, allowed,
-            operation => requests.Add(operation, AllowedWorkbookAction.CreateRequest(operation, sessionId)),
+            operation => requests.Add(operation, AllowedWorkbookAction.CreateRequest(operation, sessionId, targets)),
             (operation, ct) => ExecuteAsync(requests[operation], null, ct),
             allowCloud, threshold, cancellationToken);
     }
@@ -218,6 +219,8 @@ internal sealed class WorksheetDecisionRun(
             if (worksheetTarget is null)
             {
                 _allowedFailure = outcome;
+                if (StepFailureCategory is "SessionNotFound" or "ServiceStartup")
+                    _unconfirmedWrite = false;
                 throw new InvalidOperationException(message);
             }
             var (names, _) = await ListAsync(cancellationToken);
