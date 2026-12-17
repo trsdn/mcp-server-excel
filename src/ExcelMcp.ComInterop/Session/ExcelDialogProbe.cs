@@ -126,13 +126,34 @@ internal static class ExcelDialogProbe
             }
             if (!OwnedProcessGuard.MatchesLiveProcess(owned))
                 return false;
-            if (ShowWindowAsync(window, 5))
-                outcome = IsWindowVisible(window) ? "shown" : "showRequested";
+            // ShowWindowAsync returns the previous visibility state, not whether the request succeeded.
+            outcome = ConfirmRevealRequest(
+                () => ShowWindowAsync(window, 5),
+                () => OwnedProcessGuard.MatchesLiveProcess(owned) &&
+                      GetWindowThreadProcessId(window, out var currentProcessId) != 0 &&
+                      currentProcessId == owned.ProcessId &&
+                      IsWindowVisible(window));
             return false;
         }, nint.Zero);
         if (!enumerated && outcome == "unavailable")
             logger.LogWarning("Excel window could not be revealed; workbook ownership is retained");
         return outcome;
+    }
+
+    internal static string ConfirmRevealRequest(
+        Func<bool> requestShow,
+        Func<bool> isVisible)
+    {
+        _ = requestShow();
+        var started = Stopwatch.StartNew();
+        while (started.Elapsed < TimeSpan.FromSeconds(1))
+        {
+            if (isVisible())
+                return "shown";
+            Thread.Sleep(10);
+        }
+
+        return isVisible() ? "shown" : "showRequested";
     }
 
     [DllImport("user32.dll")]

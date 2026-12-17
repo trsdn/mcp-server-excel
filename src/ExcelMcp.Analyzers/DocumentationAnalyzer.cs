@@ -130,9 +130,9 @@ public sealed class DocumentationAnalyzer : DiagnosticAnalyzer
             .Where(attribute => attribute.AttributeClass?.ToDisplayString() == "ModelContextProtocol.Server.McpServerToolAttribute")
             .Select(attribute => attribute.NamedArguments.FirstOrDefault(argument => argument.Key == "Name").Value.Value as string)
             .Where(name => name != null).Select(name => name!).ToArray();
-        // Batch combines existing operations rather than adding a workbook feature area.
+        // Batch and excel_choose route to existing operations rather than adding new counted actions.
         if (!toolNames.Contains("file", StringComparer.Ordinal) || toolNames.Contains("diag", StringComparer.Ordinal) ||
-            toolNames.Where(name => name != "batch").Select(name => name.EndsWith("_read", StringComparison.Ordinal)
+            toolNames.Where(name => name is not ("batch" or "excel_choose")).Select(name => name.EndsWith("_read", StringComparison.Ordinal)
                 ? name.Substring(0, name.Length - "_read".Length) : name).Distinct(StringComparer.Ordinal).Count() != areas ||
             toolNames.Distinct(StringComparer.Ordinal).Count() != toolNames.Length)
         {

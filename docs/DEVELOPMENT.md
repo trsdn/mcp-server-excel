@@ -2,7 +2,13 @@
 
 ## Build and check ownership
 
-Use PowerShell 7.4+ and the SDK selected by `global.json`. Start with the
+Use PowerShell 7.4+ and the SDK selected by `global.json`. If SDK 11 is installed
+only in its per-user location, invoke it through
+`.\scripts\dotnet11.ps1 build Sbroenne.ExcelMcp.sln`; the script locates an
+SDK 11 on PATH or under `%LOCALAPPDATA%\Microsoft\dotnet-sdk-11.*`, sets
+`DOTNET_ROOT` for the invocation, and forwards the remaining arguments.
+For net10 test projects running on SDK 11, set
+`$env:DOTNET_ROLL_FORWARD = 'Major'` before the test command. Start with the
 [setup guide](agents/development.md) and install the normal
 [commit hook](PRE-COMMIT-SETUP.md). The working loop is editor/compiler feedback,
 selected Release build, quick commit checks, CI, and independent review.

@@ -8,7 +8,8 @@ namespace Sbroenne.ExcelMcp.McpServer;
 
 internal static class McpActionContract
 {
-    private static readonly MethodInfo[] ManualMethods = new[] { typeof(ExcelFileTool), typeof(ExcelBatchTool) }
+    private static readonly MethodInfo[] ManualMethods = new[]
+        { typeof(ExcelFileTool), typeof(ExcelBatchTool), typeof(ExcelDecisionTool) }
         .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Static))
         .Where(method => method.GetCustomAttribute<McpServerToolAttribute>() is not null)
         .ToArray();

@@ -80,11 +80,13 @@ internal static class McpToolSurface
 
     /// <summary>
     /// Counts a tool's operations as the number of values in its <c>action</c> enum parameter.
-    /// Returns 0 when a tool has no such parameter; <c>McpToolSurfaceTests</c> fails the build if
-    /// that ever happens, so the total can never silently under-report.
+    /// The decision wrapper routes to existing worksheet operations and is not an extra action.
     /// </summary>
     private static int CountOperations(MethodInfo method)
     {
+        if (method.GetCustomAttribute<McpServerToolAttribute>()?.Name == "excel_choose")
+            return 0;
+
         var actionParameter = Array.Find(
             method.GetParameters(),
             p => string.Equals(p.Name, ActionParameterName, StringComparison.Ordinal));

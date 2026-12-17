@@ -14,12 +14,65 @@ guide needed for an unresolved decision.
 | A chart following PivotTable fields/filters | [Live PivotCharts](chart.md), not a chart of displayed cells |
 | Requested report layout | [Optional formatting](report-formatting.md) |
 
+## Suggest a worksheet action
+
+`excelcli choose -s <SESSION> --goal "<goal>"` and MCP `excel_choose`
+suggest a worksheet and supported action. They read the current worksheet names
+through the session's `sheet.list` operation and consider up to 50 names.
+Workbooks with more than 50 worksheets fail clearly without a partial decision.
+Decisions are disabled by default; enable the local setting with
+`excelcli decision enable` or `EXCELMCP_DECISIONS=on`. Inspect, disable, reset,
+or configure settings with `excelcli decision status|disable|reset|set`.
+`decision set` accepts `--endpoint`, `--format`, `--model`, `--auth`, and
+`--escalate`; `decision status` reports the effective JSON configuration.
+`--allow-cloud` / `allow_cloud:true` additionally permits configured cloud
+inference; local configuration and provider authentication use
+`EXCELMCP_DECISION_ENDPOINT`, `EXCELMCP_DECISION_MODEL`,
+`EXCELMCP_DECISION_FORMAT` (`systemone` or `decisions`), and
+`EXCELMCP_DECISION_AUTH` (`gh`, `none`, or `env:VAR`). Both entry points
+support a confidence `--threshold` / `threshold` from 0.5 to 1 (default 0.75).
+For one decision, the result contains the outcome, target, action, confidence
+values, model, decision duration, escalation status, and token counts;
+`abstained` means no suggestion met the threshold.
+
+For several edits, pass 1-10 steps of at most 200 characters, then use
+`--execute` (CLI) or `execute:true` (MCP) to apply selected steps in order.
+Steps may be strings or objects with a `text` and optional `args`; only `text`
+is sent to the model. For example:
+
+```json
+[
+  {"text":"rename the sales sheet","args":{"newName":"FY27 Sales"}},
+  {"text":"move it before Q1","args":{"beforeSheet":"Q1 Sales"}},
+  {"text":"delete the obsolete tab","args":{}}
+]
+```
+
+Pass the array as CLI `--steps '<JSON>'` or MCP `steps:[...]`; execution also
+requires CLI `--execute` or MCP `execute:true`.
+
+`newName` is the `sheet.rename` argument; `targetName` is required for
+`sheet.copy`; `beforeSheet` or `afterSheet` positions `sheet.move`. Step targets
+are chosen against the sheet names before execution, but successful renames are
+tracked so later steps that target or position relative to that sheet use its
+new name. Before any action runs, every selected step's arguments are validated.
+Execution requires every step to be selected; if any step abstains, no actions
+run and the result reports the unresolved step. Once execution begins, it stops
+at the first failed operation, reports each step's `executed`, `result`, and
+`error`, and does not undo earlier edits. Deleting a worksheet removes its
+contents and may break references.
+
 ## CLI batch jobs
 
 Both entry points can run a known sequence in one call: MCP uses `batch`
 with action `run`; CLI uses `excelcli batch`. Commands run one at a time,
 not all-or-nothing. Batches do not roll back after failure; individual commands
 can save or discard edits.
+The CLI batch reuses its local data named-pipe connection and JSON-RPC proxy for
+sequential commands. Control endpoint requests and other CLI commands retain
+their per-call connections. A timed-out, cancelled, or disconnected request is
+not replayed.
+
 Timeouts, cancellation, and reported unknown completion always stop later
 commands, even when continuing after ordinary errors is enabled. Excel work
 may still be running; inspect the affected session before sending more work.

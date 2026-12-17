@@ -338,20 +338,22 @@ public sealed class ServiceClientDeadlineTests
     }
 
     [Theory]
-    [InlineData("session.open", false, true, true, 0)]
-    [InlineData("session.open", true, true, true, 0)]
-    [InlineData("session.create", false, true, true, 0)]
-    [InlineData("session.create", true, true, true, 0)]
-    [InlineData("session.open", false, false, true, 0)]
-    [InlineData("session.create", true, false, true, 0)]
-    [InlineData("session.open", true, true, false, 0)]
-    [InlineData("sheet.list", true, true, true, 0)]
-    [InlineData("session.open", false, true, true, 1)]
-    [InlineData("session.create", true, true, true, 1)]
-    [InlineData("session.open", false, true, true, 2)]
-    [InlineData("session.create", true, true, true, 2)]
+    [InlineData("session.open", false, true, true, 0, false)]
+    [InlineData("session.open", true, true, true, 0, false)]
+    [InlineData("session.create", false, true, true, 0, false)]
+    [InlineData("session.create", true, true, true, 0, false)]
+    [InlineData("session.open", false, false, true, 0, false)]
+    [InlineData("session.create", true, false, true, 0, false)]
+    [InlineData("session.open", true, true, false, 0, false)]
+    [InlineData("sheet.list", true, true, true, 0, false)]
+    [InlineData("session.open", false, true, true, 1, false)]
+    [InlineData("session.create", true, true, true, 1, false)]
+    [InlineData("session.open", false, true, true, 2, false)]
+    [InlineData("session.create", true, true, true, 2, false)]
+    [InlineData("session.open", true, true, true, 0, true)]
     public async Task SendAsync_CompletedSessionCancelledBeforeReturn_RevealsOnlySuccessfulSessionCreation(
-        string command, bool useControlEndpoint, bool responseHasSessionId, bool success, int recoveryFailure)
+        string command, bool useControlEndpoint, bool responseHasSessionId, bool success, int recoveryFailure,
+        bool reuseDataConnection)
     {
         var pipeName = $"excelmcp-completed-cancel-{Guid.NewGuid():N}";
         const string sessionId = "completed-session";
@@ -389,6 +391,8 @@ public sealed class ServiceClientDeadlineTests
         var clock = new CancelOnDisconnectMonitorDisposalTimeProvider(cancellation);
         using var client = new ServiceClient(pipeName, TimeSpan.FromSeconds(5),
             TimeSpan.FromSeconds(10), clock, useControlEndpoint);
+        if (reuseDataConnection)
+            client.EnableBatchDataConnectionReuse();
         try
         {
             var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>

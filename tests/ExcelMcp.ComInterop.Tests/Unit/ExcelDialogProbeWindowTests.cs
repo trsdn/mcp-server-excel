@@ -20,6 +20,16 @@ public sealed class ExcelDialogProbeWindowTests
 {
     private static readonly WindowProcedure Procedure = DefWindowProc;
 
+    [Fact]
+    public void Reveal_UsesVisibilityConfirmationInsteadOfThePreviousVisibilityReturnValue()
+    {
+        var outcome = ExcelDialogProbe.ConfirmRevealRequest(
+            requestShow: () => false,
+            isVisible: () => true);
+
+        Assert.Equal("shown", outcome);
+    }
+
     [Theory]
     [InlineData("Connection test message")]
     [InlineData("Verbindung fehlgeschlagen")]

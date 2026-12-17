@@ -148,6 +148,24 @@ internal sealed class Program
             config.AddCommand<ListActionsCommand>("list-actions")
                 .WithDescription("List workbook command categories and exact action names as compact JSON, without connecting to Excel. Then use <command> <action> --help for inputs.");
 
+            config.AddCommand<ChooseCommand>("choose")
+                .WithDescription("Suggest worksheet actions for a goal; optionally execute selected steps with --execute.");
+
+            config.AddBranch("decision", branch =>
+            {
+                branch.SetDescription("Inspect and configure the local worksheet-decision settings.");
+                branch.AddCommand<DecisionStatusCommand>("status")
+                    .WithDescription("Print the effective local decision settings as JSON.");
+                branch.AddCommand<DecisionEnableCommand>("enable")
+                    .WithDescription("Enable worksheet decisions in the local configuration.");
+                branch.AddCommand<DecisionDisableCommand>("disable")
+                    .WithDescription("Disable worksheet decisions in the local configuration.");
+                branch.AddCommand<DecisionResetCommand>("reset")
+                    .WithDescription("Delete the local decision configuration.");
+                branch.AddCommand<DecisionSetCommand>("set")
+                    .WithDescription("Set local decision endpoint, format, model, authentication, or escalation settings.");
+            });
+
             // Session commands
             config.AddBranch("session", branch =>
             {
@@ -218,9 +236,11 @@ internal sealed class Program
         CliCommandRuntime.Current.OperationTimer.Restart();
         var parts = args.Where(arg => !QuietFlags.Contains(arg, StringComparer.OrdinalIgnoreCase))
             .TakeWhile(arg => !arg.StartsWith('-')).Take(2).ToArray();
-        CliCommandRuntime.Current.CommandName = parts.Length > 0 && parts[0] is "batch" or "list-actions"
-            ? parts[0]
-            : string.Join(".", parts).ToLowerInvariant();
+        CliCommandRuntime.Current.CommandName = parts.Length > 0 && parts[0] == "choose"
+            ? "choose.suggest"
+            : parts.Length > 0 && parts[0] is "batch" or "list-actions"
+                ? parts[0]
+                : string.Join(".", parts).ToLowerInvariant();
     }
 
     internal static string[] NormalizeStandaloneDashOptionValues(string[] args)

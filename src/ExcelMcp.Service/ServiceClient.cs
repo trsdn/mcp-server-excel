@@ -8,7 +8,8 @@ namespace Sbroenne.ExcelMcp.Service;
 
 /// <summary>
 /// Client for communicating with the ExcelMCP CLI daemon via named pipe + StreamJsonRpc.
-/// Each call creates a new pipe connection, makes one RPC call, and disconnects.
+/// Batch clients may reuse their data pipe connection for sequential calls; control
+/// requests use a separate one-call connection.
 /// </summary>
 public sealed class ServiceClient : IDisposable
 {
@@ -18,6 +19,8 @@ public sealed class ServiceClient : IDisposable
     private readonly TimeProvider _timeProvider;
     private bool _disposed;
     private readonly bool _useControlEndpoint;
+    private bool _reuseDataConnection;
+    private ReusableConnection? _dataConnection;
 
     public static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan DefaultRequestTimeout =
@@ -86,77 +89,96 @@ public sealed class ServiceClient : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         var startedAt = _timeProvider.GetTimestamp();
-        using var pipe = ServiceSecurity.CreateClient(
-            _useControlEndpoint && IsControlCommand(request.Command) ? GetControlPipeName(_pipeName) : _pipeName);
+        var useControlEndpoint = _useControlEndpoint && IsControlCommand(request.Command);
+        var reuseDataConnection = _reuseDataConnection && !useControlEndpoint;
+        var endpoint = useControlEndpoint ? GetControlPipeName(_pipeName) : _pipeName;
+        ReusableConnection? connection = null;
+        var responseReceived = false;
         var connected = false;
 
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var connectTimeout = GetStepTimeout(
-                _connectTimeout,
+            if (reuseDataConnection)
+            {
+                connection = _dataConnection;
+                if (connection is not null && !IsConnected(connection.Pipe))
+                {
+                    RetireDataConnection(connection);
+                    connection = null;
+                }
+            }
+
+            if (connection is null)
+            {
+                var pipe = ServiceSecurity.CreateClient(endpoint);
+                try
+                {
+                    var connectTimeout = GetStepTimeout(
+                        _connectTimeout,
+                        totalTimeout,
+                        startedAt,
+                        _timeProvider);
+                    using var connectTimeoutCts = new CancellationTokenSource(
+                        connectTimeout,
+                        _timeProvider);
+                    using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(
+                        cancellationToken,
+                        connectTimeoutCts.Token);
+                    await pipe.ConnectAsync(ToTimeoutMilliseconds(connectTimeout), connectCts.Token);
+                    connected = true;
+                    HasConnected = true;
+                    connection = new ReusableConnection(pipe, JsonRpc.Attach<IExcelDaemonRpc>(pipe));
+                }
+                catch
+                {
+                    pipe.Dispose();
+                    throw;
+                }
+            }
+            else
+            {
+                connected = true;
+                HasConnected = true;
+            }
+
+            var requestTimeout = GetStepTimeout(
+                _requestTimeout,
                 totalTimeout,
                 startedAt,
                 _timeProvider);
-            using (var connectTimeoutCts = new CancellationTokenSource(
-                connectTimeout,
-                _timeProvider))
-            using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(
+            using var requestTimeoutCts = new CancellationTokenSource(
+                requestTimeout,
+                _timeProvider);
+            using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken,
-                connectTimeoutCts.Token))
+                requestTimeoutCts.Token);
+            using var disconnectMonitorCts = CancellationTokenSource.CreateLinkedTokenSource(requestCts.Token);
+
+            var callTask = connection.Proxy.ProcessCommandAsync(request, requestCts.Token);
+            var disconnectTask = WaitForPipeDisconnectAsync(
+                connection.Pipe,
+                _timeProvider,
+                disconnectMonitorCts.Token);
+            var completed = await Task.WhenAny(callTask, disconnectTask);
+            if (completed == disconnectTask
+                && disconnectTask.IsCompletedSuccessfully
+                && disconnectTask.Result
+                && !callTask.IsCompleted)
             {
-                await pipe.ConnectAsync(ToTimeoutMilliseconds(connectTimeout), connectCts.Token);
+                cancellationToken.ThrowIfCancellationRequested();
+                return CreateConnectionLostResponse(request);
             }
 
-            connected = true;
-            HasConnected = true;
-
-            // Use StreamJsonRpc typed proxy for the RPC call
-            var proxy = JsonRpc.Attach<IExcelDaemonRpc>(pipe);
-            try
+            await disconnectMonitorCts.CancelAsync();
+            var response = await callTask.WaitAsync(requestCts.Token);
+            responseReceived = true;
+            if (cancellationToken.IsCancellationRequested)
             {
-                var requestTimeout = GetStepTimeout(
-                    _requestTimeout,
-                    totalTimeout,
-                    startedAt,
-                    _timeProvider);
-                using var requestTimeoutCts = new CancellationTokenSource(
-                    requestTimeout,
-                    _timeProvider);
-                using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(
-                    cancellationToken,
-                    requestTimeoutCts.Token);
-                using var disconnectMonitorCts = CancellationTokenSource.CreateLinkedTokenSource(requestCts.Token);
-
-                var callTask = proxy.ProcessCommandAsync(request, requestCts.Token);
-                var disconnectTask = WaitForPipeDisconnectAsync(
-                    pipe,
-                    _timeProvider,
-                    disconnectMonitorCts.Token);
-                var completed = await Task.WhenAny(callTask, disconnectTask);
-                if (completed == disconnectTask
-                    && disconnectTask.IsCompletedSuccessfully
-                    && disconnectTask.Result
-                    && !callTask.IsCompleted)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return CreateConnectionLostResponse(request);
-                }
-
-                await disconnectMonitorCts.CancelAsync();
-                var response = await callTask.WaitAsync(requestCts.Token);
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    await RevealCompletedSessionAsync(request, response);
-                    cancellationToken.ThrowIfCancellationRequested();
-                }
-                return response;
+                await RevealCompletedSessionAsync(request, response);
+                cancellationToken.ThrowIfCancellationRequested();
             }
-            finally
-            {
-                // Dispose the underlying JsonRpc to clean up the connection
-                ((IDisposable)proxy).Dispose();
-            }
+            return response;
         }
         catch (TimeoutException)
         {
@@ -204,6 +226,63 @@ public sealed class ServiceClient : IDisposable
                 ExceptionType = nameof(IOException),
                 InnerError = ex.Message
             };
+        }
+        finally
+        {
+            if (connection is not null)
+            {
+                if (reuseDataConnection && responseReceived)
+                {
+                    _dataConnection = connection;
+                }
+                else if (reuseDataConnection)
+                {
+                    RetireDataConnection(connection);
+                }
+                else
+                {
+                    connection.Dispose();
+                }
+            }
+        }
+    }
+
+    internal void EnableBatchDataConnectionReuse()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (HasConnected || _dataConnection is not null)
+            throw new InvalidOperationException("Batch data connection reuse must be enabled before sending requests.");
+        _reuseDataConnection = true;
+    }
+
+    private void RetireDataConnection(ReusableConnection connection)
+    {
+        if (ReferenceEquals(_dataConnection, connection))
+            _dataConnection = null;
+        connection.Dispose();
+    }
+
+    private static bool IsConnected(Stream pipe)
+    {
+        try
+        {
+            return pipe is not PipeStream pipeStream || pipeStream.IsConnected;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    private sealed class ReusableConnection(NamedPipeClientStream pipe, IExcelDaemonRpc proxy) : IDisposable
+    {
+        internal NamedPipeClientStream Pipe { get; } = pipe;
+        internal IExcelDaemonRpc Proxy { get; } = proxy;
+
+        public void Dispose()
+        {
+            ((IDisposable)Proxy).Dispose();
+            Pipe.Dispose();
         }
     }
 
@@ -346,6 +425,11 @@ public sealed class ServiceClient : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+
         _disposed = true;
+        _dataConnection?.Dispose();
+        _dataConnection = null;
     }
 }

@@ -70,6 +70,7 @@ public class McpServerIntegrationTests(ITestOutputHelper output) : IAsyncLifetim
         "datamodel_relationship_read",
         "drawing",
         "drawing_read",
+        "excel_choose",
         "file",
         "file_read",
         "namedrange",

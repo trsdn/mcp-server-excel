@@ -109,7 +109,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         }
 
         // Connect to daemon (auto-starts if needed)
-        using var client = await CliCommandRuntime.Current.ClientFactory.ConnectAsync(cancellationToken);
+        using var client = await CliCommandRuntime.Current.ClientFactory.ConnectForBatchAsync(cancellationToken);
 
         string? activeSession = settings.SessionId;
         bool hasErrors = false;

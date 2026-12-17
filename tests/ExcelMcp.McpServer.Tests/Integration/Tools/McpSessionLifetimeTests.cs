@@ -6,6 +6,7 @@ using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.McpServer.ServiceBridge;
 using Sbroenne.ExcelMcp.Service;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 using Xunit.Abstractions;
 using Excel = Microsoft.Office.Interop.Excel;
@@ -18,8 +19,20 @@ namespace Sbroenne.ExcelMcp.McpServer.Tests.Integration.Tools;
 [Trait("Layer", "McpServer")]
 [Trait("Feature", "SessionLifetime")]
 [Trait("RequiresExcel", "true")]
-public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
+public sealed class McpSessionLifetimeTests(ITestOutputHelper output) : IDisposable
 {
+    private readonly TestRunExcelLeftoverCheck _readers = new();
+
+    public void Dispose()
+    {
+        // Opening an existing file can leave Office draining after Quit. Verify the
+        // actual reader exit here, including readers in a separate worker process.
+        using (_readers)
+        {
+            Assert.Empty(_readers.FindRemaining(ProcessTerminationPolicy.NormalGraceTimeout));
+        }
+    }
+
     [Fact]
     public async Task CancelledStartup_ShutdownLeavesPendingWorkbookAndReportsIt()
     {
@@ -79,7 +92,9 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
             batch.Execute((context, _) => context.Book.Save());
             backend.SessionManager.Dispose();
             Assert.Equal(0, backend.SessionManager.ActiveSessionCount);
-            Assert.True(OwnedProcessGuard.TryConfirmExited(identity.Value));
+            Assert.True(SpinWait.SpinUntil(
+                () => OwnedProcessGuard.TryConfirmExited(identity.Value),
+                TimeSpan.FromSeconds(15)));
 
             using var reader = new ExcelMcpService();
             var opened = await reader.ProcessAsync(new ServiceRequest
@@ -89,10 +104,12 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
             });
             Assert.True(opened.Success, opened.ErrorMessage);
             using var session = JsonDocument.Parse(opened.Result!);
+            var readerId = session.RootElement.GetProperty("sessionId").GetString()!;
+            _readers.Record(Assert.IsType<ExcelProcessIdentity>(reader.SessionManager.GetSessionProcessIdentity(readerId)));
             var values = await reader.ProcessAsync(new ServiceRequest
             {
                 Command = "range.get-values",
-                SessionId = session.RootElement.GetProperty("sessionId").GetString(),
+                SessionId = readerId,
                 Args = """{"sheetName":"Sheet1","rangeAddress":"A1"}"""
             });
             Assert.True(values.Success, values.ErrorMessage);
@@ -109,7 +126,9 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
                 backend.SessionManager.CloseSession(sessionId, save: false);
             bridge.Dispose();
             if (identity is { } owned)
-                Assert.True(OwnedProcessGuard.TryConfirmExited(owned));
+                Assert.True(SpinWait.SpinUntil(
+                    () => OwnedProcessGuard.TryConfirmExited(owned),
+                    TimeSpan.FromSeconds(15)));
             File.Delete(path);
         });
         var failures = new[] { failure, cleanup }.OfType<Exception>().ToArray();
@@ -247,10 +266,65 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
             await ProgramTransportTestHost.StopAsync(host.Client, input, outputPipe, host.ServerTask, output, shutdown);
         }
 
+        // Shutdown hands the unsaved workbook over in a visible Excel. Attaching and closing it later
+        // leaves that Excel running, so keep a reference to quit exactly this instance afterwards.
+        var handedOver = discard ? null : HandedOverExcel(path);
+        try
+        {
+            await ReadPersistedAsync(path, discard);
+        }
+        finally
+        {
+            QuitIfEmpty(handedOver);
+        }
+    }
+
+    private static Excel.Application HandedOverExcel(string path)
+    {
+        Excel.Workbook? workbook = null;
+        try
+        {
+            workbook = (Excel.Workbook)System.Runtime.InteropServices.Marshal.BindToMoniker(path);
+            return workbook.Application;
+        }
+        finally
+        {
+            ComUtilities.Release(ref workbook);
+        }
+    }
+
+    private void QuitIfEmpty(Excel.Application? application)
+    {
+        if (application is null)
+            return;
+        Excel.Workbooks? workbooks = null;
+        try
+        {
+            workbooks = application.Workbooks;
+            if (workbooks.Count == 0)
+                application.Quit();
+            else
+                output.WriteLine($"Handed-over Excel still has {workbooks.Count} workbook(s); left running.");
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // Excel already exited.
+        }
+        finally
+        {
+            ComUtilities.Release(ref workbooks);
+            ComUtilities.Release(ref application);
+        }
+    }
+
+    private async Task ReadPersistedAsync(string path, bool discard)
+    {
         using var readerShutdown = new CancellationTokenSource();
         var readerInput = new Pipe();
         var readerOutput = new Pipe();
-        var reader = await ProgramTransportTestHost.StartAsync(readerInput, readerOutput, readerShutdown.Token, "PersistenceReader");
+        using var controller = ProgramTransportTestHost.CreateController();
+        var reader = await ProgramTransportTestHost.StartAsync(readerInput, readerOutput, readerShutdown.Token,
+            "PersistenceReader", () => new ExcelControllerBackend(controller));
         string? attachedId = null;
         try
         {
@@ -282,6 +356,7 @@ public sealed class McpSessionLifetimeTests(ITestOutputHelper output)
                 attachedId = null;
             }
             var opened = await CallAsync(reader.Client, "file", new() { ["action"] = "open", ["file_path"] = path });
+            _readers.Record(Assert.Single(controller.ExcelProcesses));
             var values = await CallAsync(reader.Client, "range_read", new()
             {
                 ["action"] = "get-values",

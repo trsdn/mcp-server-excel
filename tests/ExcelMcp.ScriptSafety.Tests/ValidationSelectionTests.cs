@@ -21,6 +21,7 @@ public sealed class ValidationSelectionTests
             ["infrastructure/azure/configure-analytics-oidc.ps1", "Tooling", ""],
             ["infrastructure/azure/deploy-appinsights.ps1", "Tooling", ""],
             ["scripts/tests/cli-build-cleanup.tests.ps1", "Tooling", ""],
+            ["scripts/dotnet11.ps1", "Tooling", ""],
             ["src/ExcelMcp.Analyzers/SafetyAnalyzer.cs", "Tooling", ""],
             ["doc-counts.json", "Tooling", ""],
             ["scripts/check-doc-counts.ps1", "Tooling", ""],

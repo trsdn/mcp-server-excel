@@ -45,6 +45,7 @@ public class McpToolSurfaceTests(ITestOutputHelper output)
             .ToDictionary(pair => pair.Key, pair => pair.Value.Count, StringComparer.Ordinal);
         expected.Add("file", Enum.GetValues<FileAction>().Length);
         expected.Add("batch", Enum.GetValues<BatchAction>().Length);
+        expected.Add("excelchoose", 0);
         var expectedReadTools = typeof(IRangeCommands).Assembly.GetTypes()
             .Where(type => type.GetCustomAttribute<McpReadOnlyActionsAttribute>() is not null &&
                 type.GetCustomAttribute<McpToolAttribute>() is not null)
@@ -82,12 +83,14 @@ public class McpToolSurfaceTests(ITestOutputHelper output)
     {
         // The operation count is only trustworthy while every tool routes through an `action`
         // enum. A tool without one would silently contribute 0 operations.
-        var offenders = McpToolSurface.Tools.Where(t => t.OperationCount == 0).ToList();
+        var offenders = McpToolSurface.Tools
+            .Where(tool => tool.OperationCount == 0 && tool.Name != "excel_choose").ToList();
 
         Assert.True(
             offenders.Count == 0,
-            "These MCP tools have no 'action' enum parameter, so McpToolSurface cannot count their " +
+            "These MCP tools have no countable operation, so McpToolSurface cannot count their " +
             $"operations: {string.Join(", ", offenders.Select(t => t.Name))}");
+        Assert.Equal(0, Assert.Single(McpToolSurface.Tools.Where(tool => tool.Name == "excel_choose")).OperationCount);
     }
 
     [Fact]

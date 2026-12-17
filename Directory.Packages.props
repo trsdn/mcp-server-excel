@@ -73,7 +73,7 @@
     <PackageVersion Include="System.Threading.Tasks.Extensions" Version="4.6.3" />
     <PackageVersion Include="System.Memory.Data" Version="10.0.15" />
     <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="10.0.15" />
-    <PackageVersion Include="System.Text.Json" Version="10.0.15" />
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="System.Threading.RateLimiting" Version="10.0.15" />
     <!-- MCP SDK -->
     <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />

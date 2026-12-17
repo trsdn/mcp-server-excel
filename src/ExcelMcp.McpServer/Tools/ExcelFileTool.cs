@@ -207,6 +207,18 @@ public static partial class ExcelFileTool
             result.Remove("sessionId");
             result["workbook_session_id"] = id;
         }
+        if (result["sessions"] is JsonArray sessions)
+        {
+            foreach (var session in sessions.OfType<JsonObject>())
+            {
+                if (session["sessionId"] is JsonValue sessionIdValue &&
+                    sessionIdValue.TryGetValue<string>(out var sessionId))
+                {
+                    session.Remove("sessionId");
+                    session["workbook_session_id"] = sessionId;
+                }
+            }
+        }
         return result;
     }
 }

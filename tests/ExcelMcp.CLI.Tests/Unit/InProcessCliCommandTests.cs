@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sbroenne.ExcelMcp.CLI.Commands;
@@ -39,6 +42,496 @@ public sealed class InProcessCliCommandTests
         using var result = JsonDocument.Parse(output.ToString());
         Assert.False(result.RootElement.GetProperty("success").GetBoolean());
         Assert.Contains("fields", result.RootElement.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Choose_WhenDecisionsAreDisabledDoesNotConnectOrReadSheets()
+    {
+        var previousSetting = Environment.GetEnvironmentVariable("EXCELMCP_DECISIONS");
+        Environment.SetEnvironmentVariable("EXCELMCP_DECISIONS", "off");
+        try
+        {
+            var factory = new RecordingClientFactory(new ServiceResponse { Success = true });
+            var output = new StringWriter();
+            var exit = await Program.RunAsync(
+                ["choose", "--session", "session-1", "--goal", "rename the summary sheet"],
+                CreateRuntime(factory, output, new StringWriter()));
+
+            Assert.NotEqual(0, exit);
+            Assert.Empty(factory.Requests);
+            using var result = JsonDocument.Parse(output.ToString());
+            Assert.False(result.RootElement.GetProperty("success").GetBoolean());
+            Assert.Equal("InvalidInput", result.RootElement.GetProperty("error").GetProperty("category").GetString());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("EXCELMCP_DECISIONS", previousSetting);
+        }
+    }
+
+    [Fact]
+    public async Task DecisionCommands_ReadWriteAndResetTheConfiguredFileWithoutConnecting()
+    {
+        using var settings = new DecisionConfigEnvironment();
+        var factory = new RecordingClientFactory();
+        var output = new StringWriter();
+        var runtime = CreateRuntime(factory, output, new StringWriter());
+
+        Assert.Equal(0, await Program.RunAsync(
+            ["decision", "set", "--endpoint", "http://127.0.0.1:4321/x",
+                "--format", "decisions", "--model", "local-test", "--auth", "none", "--escalate", "none"],
+            runtime));
+        using (var configured = JsonDocument.Parse(output.ToString()))
+        {
+            Assert.True(configured.RootElement.GetProperty("success").GetBoolean());
+            Assert.Equal("http://127.0.0.1:4321/x", configured.RootElement.GetProperty("data")
+                .GetProperty("endpoint").GetString());
+            Assert.True(File.Exists(settings.ConfigPath));
+        }
+
+        output.GetStringBuilder().Clear();
+        Assert.Equal(0, await Program.RunAsync(["decision", "enable"], runtime));
+        using (var enabled = JsonDocument.Parse(output.ToString()))
+        {
+            Assert.True(enabled.RootElement.GetProperty("data").GetProperty("enabled").GetBoolean());
+            Assert.Equal("config", enabled.RootElement.GetProperty("data").GetProperty("enabledSource").GetString());
+        }
+
+        output.GetStringBuilder().Clear();
+        Assert.Equal(0, await Program.RunAsync(["decision", "reset"], runtime));
+        using (var reset = JsonDocument.Parse(output.ToString()))
+        {
+            Assert.False(reset.RootElement.GetProperty("data").GetProperty("enabled").GetBoolean());
+            Assert.False(reset.RootElement.GetProperty("data").GetProperty("configExists").GetBoolean());
+        }
+
+        Assert.False(File.Exists(settings.ConfigPath));
+        Assert.Equal(0, factory.ConnectionCount);
+        Assert.Empty(factory.Requests);
+    }
+
+    [Fact]
+    public async Task Choose_UnsuccessfulSheetListIsReturnedWithoutCallingDecisionEndpoint()
+    {
+        using var settings = new DecisionEnvironment("http://127.0.0.1:1/decision/");
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            Success = true,
+            Result = """{"success":false,"errorCategory":"Connectivity","errorMessage":"Worksheet listing failed."}"""
+        });
+        var output = new StringWriter();
+
+        var exit = await Program.RunAsync(
+            ["choose", "--session", "session-1", "--goal", "rename the summary sheet"],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        Assert.Equal(1, exit);
+        Assert.Equal("sheet.list", Assert.Single(factory.Requests).Command);
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.False(result.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("Connectivity", result.RootElement.GetProperty("error").GetProperty("category").GetString());
+        Assert.Equal("Worksheet listing failed.", result.RootElement.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Choose_TooManyWorksheetsReturnsClearErrorWithoutPartialDecision()
+    {
+        using var settings = new DecisionEnvironment("http://127.0.0.1:1/decision/");
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            Success = true,
+            Result = JsonSerializer.Serialize(new
+            {
+                success = true,
+                worksheets = Enumerable.Range(0, 51).Select(index => new { name = $"Sheet{index}" })
+            })
+        });
+        var output = new StringWriter();
+
+        var exit = await Program.RunAsync(
+            ["choose", "--session", "session-1", "--goal", "rename the summary sheet"],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        Assert.Equal(1, exit);
+        Assert.Equal("sheet.list", Assert.Single(factory.Requests).Command);
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.False(result.RootElement.GetProperty("success").GetBoolean());
+        Assert.Contains("at most 50 worksheets",
+            result.RootElement.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Choose_WithStepsMapsEachStepInOneDecisionCall()
+    {
+        using var server = new DecisionHttpServer();
+        using var settings = new DecisionEnvironment(server.Endpoint);
+        var responder = server.RespondAsync(HttpStatusCode.OK, """
+            {"answers":{
+              "q0":{"choice":"c0","confidence":0.97},
+              "q1":{"choice":"c0","confidence":0.96},
+              "q2":{"choice":"c1","confidence":0.95},
+              "q3":{"choice":"c2","confidence":0.94}
+            }}
+            """);
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            Success = true,
+            Result = """{"success":true,"worksheets":[{"name":"Sales"},{"name":"Summary"}]}"""
+        });
+        var output = new StringWriter();
+
+        var exit = await Program.RunAsync(
+            ["choose", "--session", "session-1", "--goal", "update the workbook",
+                "--steps", """["rename Sales","delete Summary"]"""],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        await responder.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0, exit);
+        Assert.Equal("sheet.list", Assert.Single(factory.Requests).Command);
+        using var result = JsonDocument.Parse(output.ToString());
+        var data = result.RootElement.GetProperty("data");
+        Assert.Equal("selected", data.GetProperty("outcome").GetString());
+        Assert.Equal("cli-test", data.GetProperty("model").GetString());
+        Assert.True(data.GetProperty("decisionMs").GetInt64() >= 0);
+        var steps = data.GetProperty("steps").EnumerateArray().ToArray();
+        Assert.Equal(2, steps.Length);
+        Assert.Equal(1, steps[0].GetProperty("step").GetInt32());
+        Assert.Equal("rename Sales", steps[0].GetProperty("text").GetString());
+        Assert.Equal("selected", steps[0].GetProperty("outcome").GetString());
+        Assert.Equal("Sales", steps[0].GetProperty("target").GetString());
+        Assert.Equal("sheet.rename", steps[0].GetProperty("action").GetString());
+        Assert.Equal(0.97, steps[0].GetProperty("targetConfidence").GetDouble());
+        Assert.Equal(0.96, steps[0].GetProperty("actionConfidence").GetDouble());
+        Assert.Equal(2, steps[1].GetProperty("step").GetInt32());
+        Assert.Equal("delete Summary", steps[1].GetProperty("text").GetString());
+        Assert.Equal("selected", steps[1].GetProperty("outcome").GetString());
+        Assert.Equal("Summary", steps[1].GetProperty("target").GetString());
+        Assert.Equal("sheet.delete", steps[1].GetProperty("action").GetString());
+    }
+
+    [Fact]
+    public async Task Choose_WithOneLowConfidenceStepReturnsPartialWithoutTargetForThatStep()
+    {
+        using var server = new DecisionHttpServer();
+        using var settings = new DecisionEnvironment(server.Endpoint);
+        var responder = server.RespondAsync(HttpStatusCode.OK, """
+            {"answers":{
+              "q0":{"choice":"c0","confidence":0.97},
+              "q1":{"choice":"c0","confidence":0.96},
+              "q2":{"choice":"c1","confidence":0.6},
+              "q3":{"choice":"c2","confidence":0.95}
+            }}
+            """);
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            Success = true,
+            Result = """{"success":true,"worksheets":[{"name":"Sales"},{"name":"Summary"}]}"""
+        });
+        var output = new StringWriter();
+
+        var exit = await Program.RunAsync(
+            ["choose", "--session", "session-1", "--goal", "update the workbook",
+                "--steps", """["rename Sales","delete Summary"]"""],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        await responder.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0, exit);
+        using var result = JsonDocument.Parse(output.ToString());
+        var data = result.RootElement.GetProperty("data");
+        Assert.Equal("partial", data.GetProperty("outcome").GetString());
+        var steps = data.GetProperty("steps").EnumerateArray().ToArray();
+        Assert.Equal("selected", steps[0].GetProperty("outcome").GetString());
+        Assert.Equal("Sales", steps[0].GetProperty("target").GetString());
+        Assert.Equal("abstained", steps[1].GetProperty("outcome").GetString());
+        Assert.False(steps[1].TryGetProperty("target", out _));
+        Assert.False(steps[1].TryGetProperty("action", out _));
+        Assert.Equal(0.6, steps[1].GetProperty("targetConfidence").GetDouble());
+        Assert.Equal(0.95, steps[1].GetProperty("actionConfidence").GetDouble());
+    }
+
+    [Fact]
+    public async Task Choose_ExecuteAbstainedStepBlocksTheEntirePlan()
+    {
+        using var server = new DecisionHttpServer();
+        using var settings = new DecisionEnvironment(server.Endpoint);
+        var responder = server.RespondAsync(HttpStatusCode.OK, """
+            {"answers":{
+              "q0":{"choice":"c0","confidence":0.97},
+              "q1":{"choice":"c0","confidence":0.96},
+              "q2":{"choice":"c1","confidence":0.6},
+              "q3":{"choice":"c2","confidence":0.95}
+            },"usage":{"input_tokens":17,"output_tokens":6}}
+            """);
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            Success = true,
+            Result = """{"success":true,"worksheets":[{"name":"Sales"},{"name":"Summary"}]}"""
+        });
+        var output = new StringWriter();
+
+        var exit = await Program.RunAsync(
+            ["choose", "--session", "session-1", "--goal", "update the workbook",
+                "--steps", """[{"text":"rename sales","args":{"newName":"FY27 Sales"}},{"text":"delete summary","args":{}}]""",
+                "--execute"],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        await responder.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, exit);
+        Assert.Equal(["sheet.list"], factory.Requests.Select(request => request.Command));
+        using var result = JsonDocument.Parse(output.ToString());
+        var data = result.RootElement.GetProperty("data");
+        Assert.False(result.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("DecisionAbstained", result.RootElement.GetProperty("error").GetProperty("category").GetString());
+        Assert.Equal("notExecuted", result.RootElement.GetProperty("partialState").GetProperty("outcome").GetString());
+        Assert.Equal(17, data.GetProperty("inputTokens").GetInt32());
+        Assert.Equal(6, data.GetProperty("outputTokens").GetInt32());
+        var steps = data.GetProperty("steps").EnumerateArray().ToArray();
+        Assert.False(steps[0].GetProperty("executed").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, steps[0].GetProperty("result").ValueKind);
+        Assert.Equal(JsonValueKind.Null, steps[0].GetProperty("error").ValueKind);
+        Assert.Equal("cli-test", steps[0].GetProperty("model").GetString());
+        Assert.Equal("abstained", steps[1].GetProperty("outcome").GetString());
+        Assert.False(steps[1].GetProperty("executed").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, steps[1].GetProperty("result").ValueKind);
+        Assert.Equal("Plan execution needs every step resolved; step 2 abstained.",
+            steps[1].GetProperty("error").GetString());
+        Assert.DoesNotContain("FY27 Sales", server.RequestBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("newName", server.RequestBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Choose_ExecutePrevalidatesAllSelectedArgsBeforeAnyAction()
+    {
+        using var server = new DecisionHttpServer();
+        using var settings = new DecisionEnvironment(server.Endpoint);
+        var responder = server.RespondAsync(HttpStatusCode.OK, """
+            {"answers":{
+              "q0":{"choice":"c0","confidence":0.97},
+              "q1":{"choice":"c0","confidence":0.96},
+              "q2":{"choice":"c1","confidence":0.97},
+              "q3":{"choice":"c2","confidence":0.96}
+            }}
+            """);
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            Success = true,
+            Result = """{"success":true,"worksheets":[{"name":"Sales"},{"name":"Summary"}]}"""
+        });
+        var output = new StringWriter();
+
+        var exit = await Program.RunAsync(
+            ["choose", "--session", "session-1", "--goal", "update the workbook",
+                "--steps", """[{"text":"rename sales","args":{"newName":"FY27 Sales"}},{"text":"delete summary","args":{"newName":"unused"}}]""",
+                "--execute"],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        await responder.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, exit);
+        Assert.Equal(["sheet.list"], factory.Requests.Select(request => request.Command));
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.False(result.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("notExecuted", result.RootElement.GetProperty("partialState").GetProperty("outcome").GetString());
+        var steps = result.RootElement.GetProperty("data").GetProperty("steps").EnumerateArray().ToArray();
+        Assert.All(steps, step => Assert.False(step.GetProperty("executed").GetBoolean()));
+        Assert.Equal(JsonValueKind.Null, steps[0].GetProperty("error").ValueKind);
+        Assert.Contains("'newName'", steps[1].GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Choose_ExecuteTracksRenamedSheetsForLaterTargets()
+    {
+        using var server = new DecisionHttpServer();
+        using var settings = new DecisionEnvironment(server.Endpoint);
+        var responder = server.RespondAsync(HttpStatusCode.OK, """
+            {"answers":{
+              "q0":{"choice":"c0","confidence":0.97},
+              "q1":{"choice":"c0","confidence":0.96},
+              "q2":{"choice":"c0","confidence":0.97},
+              "q3":{"choice":"c2","confidence":0.96}
+            }}
+            """);
+        var factory = new RecordingClientFactory(
+            new ServiceResponse
+            {
+                Success = true,
+                Result = """{"success":true,"worksheets":[{"name":"Sales"},{"name":"Summary"}]}"""
+            },
+            new ServiceResponse
+            {
+                Success = true,
+                Result = """{"success":true,"oldName":"Sales","newName":"Revenue 2026"}"""
+            },
+            new ServiceResponse
+            {
+                Success = true,
+                Result = """{"success":true,"sheetName":"Revenue 2026"}"""
+            });
+        var output = new StringWriter();
+
+        var exit = await Program.RunAsync(
+            ["choose", "--session", "session-1", "--goal", "update the workbook",
+                "--steps", """[{"text":"rename sales","args":{"newName":"Revenue 2026"}},{"text":"delete sales","args":{}}]""",
+                "--execute"],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        await responder.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0, exit);
+        Assert.Equal(["sheet.list", "sheet.rename", "sheet.delete"], factory.Requests.Select(request => request.Command));
+        using var renameArgs = JsonDocument.Parse(factory.Requests[1].Args!);
+        Assert.Equal("Sales", renameArgs.RootElement.GetProperty("oldName").GetString());
+        Assert.Equal("Revenue 2026", renameArgs.RootElement.GetProperty("newName").GetString());
+        using var deleteArgs = JsonDocument.Parse(factory.Requests[2].Args!);
+        Assert.Equal("Revenue 2026", deleteArgs.RootElement.GetProperty("sheetName").GetString());
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.Equal("Revenue 2026",
+            result.RootElement.GetProperty("data").GetProperty("steps")[1].GetProperty("result")
+                .GetProperty("sheetName").GetString());
+    }
+
+    [Fact]
+    public async Task Choose_ExecuteStopsAtFirstFailedActionAndReportsUnexecutedSteps()
+    {
+        using var server = new DecisionHttpServer();
+        using var settings = new DecisionEnvironment(server.Endpoint);
+        var responder = server.RespondAsync(HttpStatusCode.OK, """
+            {"answers":{
+              "q0":{"choice":"c0","confidence":0.97},
+              "q1":{"choice":"c0","confidence":0.96},
+              "q2":{"choice":"c1","confidence":0.97},
+              "q3":{"choice":"c2","confidence":0.96}
+            }}
+            """);
+        var factory = new RecordingClientFactory(
+            new ServiceResponse
+            {
+                Success = true,
+                Result = """{"success":true,"worksheets":[{"name":"Sales"},{"name":"Summary"}]}"""
+            },
+            new ServiceResponse
+            {
+                Success = true,
+                Result = """{"success":false,"errorMessage":"Rename rejected","errorCategory":"OperationFailed"}"""
+            });
+        var output = new StringWriter();
+
+        var exit = await Program.RunAsync(
+            ["choose", "--session", "session-1", "--goal", "update the workbook",
+                "--steps", """[{"text":"rename sales","args":{"newName":"FY27 Sales"}},{"text":"delete summary","args":{}}]""",
+                "--execute"],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        await responder.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, exit);
+        Assert.Equal(["sheet.list", "sheet.rename"], factory.Requests.Select(request => request.Command));
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.False(result.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("OperationFailed", result.RootElement.GetProperty("error").GetProperty("category").GetString());
+        var steps = result.RootElement.GetProperty("data").GetProperty("steps").EnumerateArray().ToArray();
+        Assert.True(steps[0].GetProperty("executed").GetBoolean());
+        Assert.Equal("Rename rejected", steps[0].GetProperty("error").GetString());
+        Assert.False(steps[1].GetProperty("executed").GetBoolean());
+        Assert.Equal("Not run because an earlier step failed.", steps[1].GetProperty("error").GetString());
+        Assert.Equal("partial", result.RootElement.GetProperty("partialState").GetProperty("outcome").GetString());
+    }
+
+    [Theory]
+    [InlineData("not-json")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("[1]")]
+    [InlineData("[\" \"]")]
+    public async Task Choose_InvalidStepsAreRejectedBeforeConnecting(string steps)
+    {
+        using var settings = new DecisionEnvironment("http://127.0.0.1:1/decision/");
+        var factory = new RecordingClientFactory();
+        var output = new StringWriter();
+
+        var exit = await Program.RunAsync(
+            ["choose", "--session", "session-1", "--goal", "update the workbook", "--steps", steps],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        Assert.NotEqual(0, exit);
+        Assert.Equal(0, factory.ConnectionCount);
+        Assert.Empty(factory.Requests);
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.False(result.RootElement.GetProperty("success").GetBoolean());
+        Assert.Contains("1-10", result.RootElement.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Choose_StepCountAndLengthLimitsAreRejectedBeforeConnecting()
+    {
+        using var settings = new DecisionEnvironment("http://127.0.0.1:1/decision/");
+        var invalidPlans = new[]
+        {
+            JsonSerializer.Serialize(Array.Empty<string>()),
+            JsonSerializer.Serialize(Enumerable.Repeat("step", 11)),
+            JsonSerializer.Serialize(new[] { new string('x', 201) })
+        };
+
+        foreach (var steps in invalidPlans)
+        {
+            var factory = new RecordingClientFactory();
+            var output = new StringWriter();
+            var exit = await Program.RunAsync(
+                ["choose", "--session", "session-1", "--goal", "update the workbook", "--steps", steps],
+                CreateRuntime(factory, output, new StringWriter()));
+
+            Assert.NotEqual(0, exit);
+            Assert.Equal(0, factory.ConnectionCount);
+            Assert.Empty(factory.Requests);
+            using var result = JsonDocument.Parse(output.ToString());
+            Assert.Contains("1-10", result.RootElement.GetProperty("error").GetProperty("message").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, """[{"text":"move it","args":{"position":"second"}}]""")]
+    public async Task Choose_ExecutionOptionsAreValidatedBeforeConnecting(bool execute, string? steps)
+    {
+        using var settings = new DecisionEnvironment("http://127.0.0.1:1/decision/");
+        var factory = new RecordingClientFactory();
+        var output = new StringWriter();
+        var arguments = new List<string> { "choose", "--session", "session-1", "--goal", "update the workbook" };
+        if (execute)
+            arguments.Add("--execute");
+        if (steps is not null)
+            arguments.AddRange(["--steps", steps]);
+
+        var exit = await Program.RunAsync(
+            arguments.ToArray(), CreateRuntime(factory, output, new StringWriter()));
+
+        Assert.NotEqual(0, exit);
+        Assert.Equal(0, factory.ConnectionCount);
+        Assert.Empty(factory.Requests);
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.False(result.RootElement.GetProperty("success").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Choose_HttpFailureIsReportedAsAnError()
+    {
+        using var server = new DecisionHttpServer();
+        using var settings = new DecisionEnvironment(server.Endpoint);
+        var responder = server.RespondAsync(HttpStatusCode.ServiceUnavailable);
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            Success = true,
+            Result = """{"success":true,"worksheets":[{"name":"Sales"}]}"""
+        });
+        var output = new StringWriter();
+
+        var exit = await Program.RunAsync(
+            ["choose", "--session", "session-1", "--goal", "rename the summary sheet"],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        await responder.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, exit);
+        Assert.Equal("sheet.list", Assert.Single(factory.Requests).Command);
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.False(result.RootElement.GetProperty("success").GetBoolean());
+        Assert.Contains("503", result.RootElement.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2156,6 +2649,103 @@ public sealed class InProcessCliCommandTests
             public void Dispose()
             {
             }
+        }
+    }
+
+    private sealed class DecisionEnvironment : IDisposable
+    {
+        private readonly Dictionary<string, string?> _previous;
+
+        internal DecisionEnvironment(string endpoint)
+        {
+            var settings = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["EXCELMCP_DECISIONS"] = "on",
+                ["EXCELMCP_DECISION_ENDPOINT"] = endpoint,
+                ["EXCELMCP_DECISION_MODEL"] = "cli-test",
+                ["EXCELMCP_DECISION_FORMAT"] = "systemone",
+                ["EXCELMCP_DECISION_AUTH"] = "none"
+            };
+            _previous = settings.Keys.ToDictionary(name => name, Environment.GetEnvironmentVariable, StringComparer.Ordinal);
+            foreach (var (name, value) in settings)
+                Environment.SetEnvironmentVariable(name, value);
+        }
+
+        public void Dispose()
+        {
+            foreach (var (name, value) in _previous)
+                Environment.SetEnvironmentVariable(name, value);
+        }
+    }
+
+    private sealed class DecisionConfigEnvironment : IDisposable
+    {
+        private readonly Dictionary<string, string?> _previous;
+        private readonly string _directory = Path.Combine(
+            Path.GetTempPath(), $"excelcli-decision-config-{Guid.NewGuid():N}");
+
+        internal string ConfigPath => Path.Combine(_directory, "decision.json");
+
+        internal DecisionConfigEnvironment()
+        {
+            var names = new[]
+            {
+                "EXCELMCP_DECISION_CONFIG", "EXCELMCP_DECISIONS", "EXCELMCP_DECISION_ENDPOINT",
+                "EXCELMCP_DECISION_FORMAT", "EXCELMCP_DECISION_MODEL", "EXCELMCP_DECISION_AUTH",
+                "EXCELMCP_DECISION_ESCALATE"
+            };
+            _previous = names.ToDictionary(name => name, Environment.GetEnvironmentVariable, StringComparer.Ordinal);
+            Environment.SetEnvironmentVariable("EXCELMCP_DECISION_CONFIG", ConfigPath);
+            foreach (var name in names.Skip(1))
+                Environment.SetEnvironmentVariable(name, null);
+            Directory.CreateDirectory(_directory);
+        }
+
+        public void Dispose()
+        {
+            foreach (var (name, value) in _previous)
+                Environment.SetEnvironmentVariable(name, value);
+            if (Directory.Exists(_directory))
+                Directory.Delete(_directory, recursive: true);
+        }
+    }
+
+    private sealed class DecisionHttpServer : IDisposable
+    {
+        private readonly HttpListener _listener = new();
+        private readonly Task<HttpListenerContext> _request;
+        internal string? RequestBody { get; private set; }
+
+        internal DecisionHttpServer()
+        {
+            using var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            Endpoint = $"http://127.0.0.1:{port}/decision/";
+            _listener.Prefixes.Add(Endpoint);
+            _listener.Start();
+            _request = _listener.GetContextAsync();
+        }
+
+        internal string Endpoint { get; }
+
+        internal async Task RespondAsync(HttpStatusCode statusCode, string? responseBody = null)
+        {
+            var context = await _request.WaitAsync(TimeSpan.FromSeconds(5));
+            using (var reader = new StreamReader(context.Request.InputStream))
+                RequestBody = await reader.ReadToEndAsync();
+            var body = Encoding.UTF8.GetBytes(responseBody ?? """{"error":"decision endpoint unavailable"}""");
+            context.Response.StatusCode = (int)statusCode;
+            context.Response.ContentType = "application/json";
+            context.Response.ContentLength64 = body.Length;
+            await context.Response.OutputStream.WriteAsync(body);
+            context.Response.Close();
+        }
+
+        public void Dispose()
+        {
+            _listener.Close();
         }
     }
 }

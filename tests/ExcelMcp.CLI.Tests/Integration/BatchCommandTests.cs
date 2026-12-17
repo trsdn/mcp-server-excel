@@ -120,6 +120,7 @@ public sealed class BatchCommandTests : IDisposable
             client.Finish.TrySetResult(new ServiceResponse { Success = true, Result = """{"message":"later"}""" });
             Assert.Equal(0, await execution.WaitAsync(TimeSpan.FromSeconds(5)));
         }
+        Assert.Equal(1, client.BatchConnectCalls);
         Assert.Equal(2, output.Flushes);
         var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(2, lines.Length);
@@ -144,9 +145,16 @@ public sealed class BatchCommandTests : IDisposable
         internal TaskCompletionSource SecondStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource<ServiceResponse> Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _calls;
+        internal int BatchConnectCalls { get; private set; }
 
         public Task<ICliRequestClient> ConnectAsync(CancellationToken cancellationToken) =>
             Task.FromResult<ICliRequestClient>(this);
+
+        public Task<ICliRequestClient> ConnectForBatchAsync(CancellationToken cancellationToken)
+        {
+            BatchConnectCalls++;
+            return Task.FromResult<ICliRequestClient>(this);
+        }
 
         public Task<ServiceResponse> SendAsync(ServiceRequest request, CancellationToken cancellationToken)
         {

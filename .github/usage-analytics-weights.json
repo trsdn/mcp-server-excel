@@ -26,6 +26,7 @@
     "analysis": ["analysis"],
     "batch": ["batch"],
     "calculationmode": ["calculation_mode"],
+    "choose": ["excel_choose"],
     "chart": ["chart"],
     "chartconfig": ["chart_config"],
     "conditionalformat": ["conditionalformat"],
@@ -246,6 +247,12 @@
         "ungroup-object": "medium",
         "update-object": "medium",
         "update-sparkline": "medium"
+      }
+    },
+    "excel_choose": {
+      "feature": "other",
+      "actions": {
+        "suggest": "light"
       }
     },
     "file": {
