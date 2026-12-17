@@ -23,8 +23,12 @@ Workbooks with more than 50 worksheets fail clearly without a partial decision.
 Decisions are disabled by default; enable the local setting with
 `excelcli decision enable` or `EXCELMCP_DECISIONS=on`. Inspect, disable, reset,
 or configure settings with `excelcli decision status|disable|reset|set`.
-`decision set` accepts `--endpoint`, `--format`, `--model`, `--auth`, and
-`--escalate`; `decision status` reports the effective JSON configuration.
+`decision set` accepts `--preset ms11|luna`, `--endpoint`, `--format`,
+`--model`, `--auth`, `--account <gh login>`, and
+`--escalate auto|luna|ms11|none|<model>`; without options it prints its usage
+and saves nothing. `decision status` reports the effective JSON configuration.
+`choose`, `run` and `verify` also accept `--model`, `--account` and
+`--escalate` (MCP `model`, `account`, `escalate`) for that call only.
 `--allow-cloud` / `allow_cloud:true` additionally permits configured cloud
 inference; local configuration and provider authentication use
 `EXCELMCP_DECISION_ENDPOINT`, `EXCELMCP_DECISION_MODEL`,
@@ -32,7 +36,8 @@ inference; local configuration and provider authentication use
 `EXCELMCP_DECISION_AUTH` (`gh`, `none`, or `env:VAR`). Both entry points
 support a confidence `--threshold` / `threshold` from 0.5 to 1 (default 0.75).
 For one decision, the result contains the outcome, target, action, confidence
-values, model, decision duration, escalation status, and token counts;
+values, model, decision duration, escalation status, token counts and
+`timingsMs` (`collect`, `decide`, `execute` when executing, `total`);
 `abstained` means no suggestion met the threshold.
 
 For several edits, pass 1-10 steps of at most 200 characters, then use
@@ -61,6 +66,23 @@ run and the result reports the unresolved step. Once execution begins, it stops
 at the first failed operation, reports each step's `executed`, `result`, and
 `error`, and does not undo earlier edits. Deleting a worksheet removes its
 contents and may break references.
+
+## Run steps and verify the result
+
+`excelcli run -s <SESSION> --goal "<goal>" --step "<text>" [--step ...]`
+(MCP `excel_choose` action `run` with `goal` and `steps`) resolves one step at a
+time against the current worksheet names, executes it like `choose --execute`,
+then lists the worksheets again for the next step. Pass 1-20 steps in total:
+repeat `--step`, and/or add `--steps-json <file|->` with the same strings or
+`{text,args}` objects as `choose`. The result reports `outcome` (`completed`,
+`abstained`, `stuck`, `stale` or `failed`), each step's target, action and
+result, `completedSteps`, escalations, tokens and `timingsMs`. Completed steps
+are not undone; only `failed` makes the call fail.
+
+`excelcli verify -s <SESSION> --expect "<text>"` (MCP action `verify` with
+`expectation`) checks at most 500 characters against the current worksheet
+names and returns `verified`, `not-verified` or `uncertain` with the
+probability and `timingsMs {collect, decide, total}`; every outcome exits 0.
 
 ## CLI batch jobs
 

@@ -24,7 +24,9 @@ internal static class CliTelemetry
             "notices", "enable-editing", "enable-connections", "enable-macros"],
         ["batch"] = ["run"],
         ["list-actions"] = ["run"],
-        ["choose"] = ["suggest"]
+        ["choose"] = ["suggest"],
+        ["run"] = ["run"],
+        ["verify"] = ["run"]
     };
 
     private static readonly string[] HelpFlags = ["--help", "-h"];

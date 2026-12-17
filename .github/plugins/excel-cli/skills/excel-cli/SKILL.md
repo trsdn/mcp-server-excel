@@ -20,9 +20,12 @@ inspect `excelcli decision status`, then call
 `excel_choose(action:"suggest",workbook_session_id:...,goal:...)`), not UIA.
 Decisions are off by default; enable local settings with
 `excelcli decision enable` or `EXCELMCP_DECISIONS=on`. Configure or inspect them
-with `excelcli decision set --endpoint ... --format ... --model ... --auth ...
---escalate ...` and `excelcli decision status`; use `disable` or `reset` when
-appropriate.
+with `excelcli decision set --preset ms11|luna` (or `--endpoint`, `--format`,
+`--model`, `--auth`, `--account <gh login>`, `--escalate auto|luna|ms11|none|<model>`)
+and `excelcli decision status`; use `disable` or `reset` when appropriate.
+`choose`, `run` and `verify` take `--model`, `--account` and `--escalate`
+(MCP `model`, `account`, `escalate`) for one call only. Results include
+`timingsMs`.
 
 For several edits, pass 1-10 steps of at most 200 characters. Steps may be
 strings or objects with `text` and optional action `args`; only `text` is sent
@@ -56,6 +59,16 @@ non-local provider. Loopback needs no cloud flag. Check `data.outcome` and
 each plan step's outcome; when execution is enabled, also check each step's
 `executed`, `result`, and `error`. On abstention, disabled decisions or over
 50 sheets, narrow locally.
+
+To change step by step against the live sheet names, use
+`excelcli -q run -s <id> --goal "<goal>" --step "<text>" [--step ...]`
+(or `--steps-json <file|->` with the same objects; 1-20 steps; MCP
+`excel_choose(action:"run",...,goal:...,steps:[...])`). Each step is resolved,
+executed, then the sheets are listed again; check `data.outcome`
+(`completed`, `abstained`, `stuck`, `stale`, `failed`). Completed steps are not
+undone. Check the result with `excelcli -q verify -s <id> --expect "<text>"`
+(MCP `action:"verify",expectation:...`): `verified`, `not-verified` or
+`uncertain`, always exit 0.
 
 ## The routine: about three calls
 

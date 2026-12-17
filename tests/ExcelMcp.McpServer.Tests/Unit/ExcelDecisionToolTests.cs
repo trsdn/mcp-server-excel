@@ -363,6 +363,113 @@ public sealed class ExcelDecisionToolTests
         Assert.Equal("sheet.list", Assert.Single(backend.Requests).Command);
     }
 
+    [Fact]
+    public async Task ExcelChoose_RunExecutesEachResolvedStepWithItsArgs()
+    {
+        using var server = new DecisionHttpServer();
+        using var settings = new DecisionEnvironment(server.Endpoint);
+        var responder = server.RespondAsync(HttpStatusCode.OK,
+            """{"answers":{"q0":{"choice":"c0","confidence":0.97},"q1":{"choice":"c0","confidence":0.96}}}""");
+        var backend = new Backend(request => Task.FromResult(new ServiceResponse
+        {
+            Success = true,
+            Result = request.Command == "sheet.list"
+                ? """{"success":true,"worksheets":[{"name":"Sales"},{"name":"Summary"}]}"""
+                : """{"success":true,"oldName":"Sales","newName":"FY27"}"""
+        }));
+        using var bridge = new Bridge(() => backend);
+
+        var result = await ExcelDecisionTool.ExcelChoose(
+            DecisionAction.Run, bridge, "session-1", "tidy the workbook",
+            steps: CreateJsonSteps("""[{"text":"call the sales sheet something else","args":{"newName":"FY27"}}]"""),
+            model: "override-model");
+
+        await responder.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(result.IsError);
+        Assert.Equal(["sheet.list", "sheet.rename"], backend.Requests.Select(request => request.Command));
+        using (var renameArgs = JsonDocument.Parse(backend.Requests[1].Args!))
+        {
+            Assert.Equal("Sales", renameArgs.RootElement.GetProperty("oldName").GetString());
+            Assert.Equal("FY27", renameArgs.RootElement.GetProperty("newName").GetString());
+        }
+
+        Assert.Contains("\"model\":\"override-model\"", server.RequestBody, StringComparison.Ordinal);
+        Assert.Contains("sheet.rename: rename a sheet, e.g. call it or name it something else",
+            server.RequestBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("FY27", server.RequestBody, StringComparison.Ordinal);
+        using var json = JsonDocument.Parse(Assert.IsType<ModelContextProtocol.Protocol.TextContentBlock>(
+            Assert.Single(result.Content)).Text);
+        var root = json.RootElement;
+        Assert.True(root.GetProperty("success").GetBoolean());
+        Assert.Equal("completed", root.GetProperty("outcome").GetString());
+        Assert.Equal(1, root.GetProperty("completedSteps").GetInt32());
+        var step = Assert.Single(root.GetProperty("steps").EnumerateArray());
+        Assert.Equal("override-model", step.GetProperty("model").GetString());
+        Assert.Equal("FY27", step.GetProperty("result").GetProperty("newName").GetString());
+    }
+
+    [Fact]
+    public async Task ExcelChoose_RunRequiresOneToTwentyStepsBeforeAcquiringBackend()
+    {
+        using var settings = new DecisionEnvironment("http://127.0.0.1:1/decision/");
+        using var bridge = new Bridge(() =>
+            throw new InvalidOperationException("The backend must not be acquired."));
+
+        foreach (var steps in new[] { null, CreateSteps(), CreateSteps(Enumerable.Repeat("step", 21).ToArray()) })
+        {
+            var result = await ExcelDecisionTool.ExcelChoose(
+                DecisionAction.Run, bridge, "session-1", "tidy the workbook", steps: steps);
+
+            Assert.True(result.IsError);
+            using var json = JsonDocument.Parse(Assert.IsType<ModelContextProtocol.Protocol.TextContentBlock>(
+                Assert.Single(result.Content)).Text);
+            Assert.Equal("InvalidInput", json.RootElement.GetProperty("errorCategory").GetString());
+            Assert.Contains(steps is null ? "run requires steps" : "1-20",
+                json.RootElement.GetProperty("errorMessage").GetString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task ExcelChoose_VerifyChecksTheExpectationAgainstTheWorksheetNames()
+    {
+        using var server = new DecisionHttpServer();
+        using var settings = new DecisionEnvironment(server.Endpoint);
+        var responder = server.RespondAsync(HttpStatusCode.OK, """{"answers":{"verified":{"noul":0.92}}}""");
+        var backend = SuccessfulSheetListBackend("""{"success":true,"worksheets":[{"name":"Sales"},{"name":"Revenue"}]}""");
+        using var bridge = new Bridge(() => backend);
+
+        var result = await ExcelDecisionTool.ExcelChoose(
+            DecisionAction.Verify, bridge, "session-1", expectation: "a sheet named Revenue exists");
+
+        await responder.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(result.IsError);
+        Assert.Equal("sheet.list", Assert.Single(backend.Requests).Command);
+        Assert.Contains("a sheet named Revenue exists", server.RequestBody, StringComparison.Ordinal);
+        Assert.Contains("Sales", server.RequestBody, StringComparison.Ordinal);
+        using var json = JsonDocument.Parse(Assert.IsType<ModelContextProtocol.Protocol.TextContentBlock>(
+            Assert.Single(result.Content)).Text);
+        var root = json.RootElement;
+        Assert.Equal("verified", root.GetProperty("outcome").GetString());
+        Assert.Equal(0.92, root.GetProperty("probability").GetDouble());
+        Assert.Equal("mcp-test", root.GetProperty("model").GetString());
+        Assert.True(root.GetProperty("timingsMs").GetProperty("total").GetInt64() >= 0);
+    }
+
+    [Fact]
+    public async Task ExcelChoose_VerifyRequiresAnExpectationBeforeAcquiringBackend()
+    {
+        using var settings = new DecisionEnvironment("http://127.0.0.1:1/decision/");
+        using var bridge = new Bridge(() =>
+            throw new InvalidOperationException("The backend must not be acquired."));
+
+        var result = await ExcelDecisionTool.ExcelChoose(DecisionAction.Verify, bridge, "session-1");
+
+        Assert.True(result.IsError);
+        using var json = JsonDocument.Parse(Assert.IsType<ModelContextProtocol.Protocol.TextContentBlock>(
+            Assert.Single(result.Content)).Text);
+        Assert.Contains("expectation", json.RootElement.GetProperty("errorMessage").GetString(), StringComparison.Ordinal);
+    }
+
     private static Backend SuccessfulSheetListBackend(string result = """{"success":true,"worksheets":[{"name":"Sales"}]}""") =>
         new(_ => Task.FromResult(new ServiceResponse
         {
@@ -445,6 +552,8 @@ public sealed class ExcelDecisionToolTests
 
         internal string Endpoint { get; }
 
+        internal string? RequestBody { get; private set; }
+
         internal Task<HttpListenerContext> WaitForRequestAsync() =>
             _request.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -452,7 +561,7 @@ public sealed class ExcelDecisionToolTests
         {
             var context = await WaitForRequestAsync();
             using (var reader = new StreamReader(context.Request.InputStream))
-                _ = await reader.ReadToEndAsync();
+                RequestBody = await reader.ReadToEndAsync();
             var body = Encoding.UTF8.GetBytes(responseBody ?? """{"error":"decision endpoint unavailable"}""");
             context.Response.StatusCode = (int)statusCode;
             context.Response.ContentType = "application/json";

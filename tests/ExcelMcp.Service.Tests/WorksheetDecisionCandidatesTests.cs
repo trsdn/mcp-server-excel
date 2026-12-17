@@ -32,4 +32,42 @@ public sealed class WorksheetDecisionCandidatesTests
         Assert.Contains("no decision was requested", exception.Message);
     }
 
+    [Fact]
+    public void CreateRunSteps_AppendsJsonStepsWithTheirArgsAfterTextSteps()
+    {
+        var steps = WorksheetDecisionRun.CreateRunSteps(
+            ["delete Summary"],
+            WorksheetDecisionPlan.ParseJson("""["move Sales",{"text":"rename Sales","args":{"newName":"FY27"}}]""",
+                LocalDecisions.LocalDecision.MaxRunSteps));
+
+        Assert.Equal(["delete Summary", "move Sales", "rename Sales"], steps.Select(step => step.Text));
+        Assert.Null(steps[0].Args);
+        Assert.Null(steps[1].Args);
+        Assert.Equal("FY27", steps[2].Args!.Value.GetProperty("newName").GetString());
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(21, 1)]
+    [InlineData(1, 201)]
+    public void CreateRunSteps_RejectsCountsAndLengthsOutsideTheRunLimits(int count, int length)
+    {
+        var exception = Assert.Throws<ArgumentException>(() =>
+            WorksheetDecisionRun.CreateRunSteps(Enumerable.Repeat(new string('x', length), count), null));
+
+        Assert.Contains("1-20", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ParseJson_UsesTheRunLimitWhenGiven()
+    {
+        var steps = Enumerable.Repeat("\"step\"", 20);
+
+        Assert.Equal(20, WorksheetDecisionPlan.ParseJson($"[{string.Join(',', steps)}]",
+            LocalDecisions.LocalDecision.MaxRunSteps).Count);
+        var exception = Assert.Throws<ArgumentException>(() =>
+            WorksheetDecisionPlan.ParseJson($"[{string.Join(',', steps)}]"));
+        Assert.Contains("1-10", exception.Message, StringComparison.Ordinal);
+    }
+
 }

@@ -13,7 +13,7 @@ the same features as the MCP Server and usually uses fewer AI tokens.
 > **Primary distribution: npm or standalone executable** — Run `npx -y @sbroenne/excelcli@latest --help` or download `excelcli.exe` from the [latest release](https://github.com/sbroenne/mcp-server-excel/releases/latest). No .NET runtime required.
 > **Secondary distribution: NuGet .NET tool** — `dotnet tool install --global Sbroenne.ExcelMcp.CLI` (requires .NET 10 runtime).
 
-The CLI provides 33 feature command categories with 437 operations matching the MCP Server, plus the read-only `choose` suggestion command and `session`, `service`, `batch`, and `list-actions` commands — the same workbook operations without loading 33 tool schemas into context.
+The CLI provides 33 feature command categories with 437 operations matching the MCP Server, plus the worksheet decision commands `choose`, `run` and `verify` and the `session`, `service`, `batch`, and `list-actions` commands — the same workbook operations without loading 33 tool schemas into context.
 
 | Interface | Best For | Why |
 |-----------|----------|-----|
@@ -79,7 +79,7 @@ for the complete workflow.
 
 ## 📋 What You Can Do
 
-ExcelMcp.CLI provides **437 operations** across 31 feature command categories including Power Query, Python in Excel, Data Model/DAX, What-If Analysis, PivotTables, Excel Tables, Charts, Drawings, VBA, Ranges, Worksheets, Workbooks, QueryTables, XML Maps, Connections, and Window Management. The separate `excelcli choose` command can suggest a worksheet and action without applying it.
+ExcelMcp.CLI provides **437 operations** across 31 feature command categories including Power Query, Python in Excel, Data Model/DAX, What-If Analysis, PivotTables, Excel Tables, Charts, Drawings, VBA, Ranges, Worksheets, Workbooks, QueryTables, XML Maps, Connections, and Window Management. The separate `excelcli choose` command can suggest a worksheet and action (and apply a plan with `--execute`), `excelcli run` resolves and executes worksheet steps one at a time, and `excelcli verify` checks an expectation against the worksheet names; see [workflows](../../docs/reference/workflows.md#run-steps-and-verify-the-result).
 
 Drives the **actual Excel application** via COM — not a file-format parser — so live operations (Power Query refresh, recalculation, DAX evaluation, VBA execution) run for real and existing workbooks stay intact.
 

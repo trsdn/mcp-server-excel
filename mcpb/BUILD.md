@@ -87,8 +87,9 @@ from npm at launch, subject to normal npm configuration and caching.
 
 The MCP Server generates its 65 tool schemas from the Core contracts and manual
 MCP tool definitions. Destructive metadata is set per tool: most tools can
-modify workbooks, while tools such as `screenshot`, `window`, and `excel_choose`
-do not modify workbook content.
+modify workbooks, while tools such as `screenshot` and `window` do not modify
+workbook content. `excel_choose` is destructive because its `suggest` (with
+`execute`) and `run` actions apply worksheet operations.
 
 ## Release Workflow
 
