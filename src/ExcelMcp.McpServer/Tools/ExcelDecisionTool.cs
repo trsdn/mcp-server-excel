@@ -29,39 +29,41 @@ public enum DecisionAction
 public static class ExcelDecisionTool
 {
     /// <summary>
-    /// Suggest a worksheet and worksheet action for the supplied goal, run worksheet steps one at a time, or verify
+    /// Suggest a worksheet action, run worksheet steps or approved range/table operations, or verify
     /// an expectation against the current worksheet names. With suggest, execute=true and ordered steps, selected
-    /// supported actions are applied to the workbook session. Decisions are disabled unless EXCELMCP_DECISIONS=on.
+    /// supported actions are applied to the workbook session. Decisions are disabled by default.
     /// Cloud inference also requires allow_cloud=true.
     /// </summary>
     /// <param name="action">suggest, run, or verify.</param>
     /// <param name="workbook_session_id">Current workbook session to inspect.</param>
-    /// <param name="goal">Desired worksheet outcome (suggest and run).</param>
+    /// <param name="goal">Desired workbook outcome (suggest and run).</param>
     /// <param name="allow_cloud">Allow cloud inference when enabled by local configuration.</param>
     /// <param name="threshold">Minimum confidence from 0.5 to 1; default 0.75.</param>
     /// <param name="steps">Ordered steps: 1-10 for suggest, 1-20 for run; strings or objects with text and action args.</param>
+    /// <param name="allowed">Approved range and table actions for run, instead of steps.</param>
     /// <param name="execute">Execute selected suggest steps in order; requires steps.</param>
     /// <param name="expectation">Expectation to check against the worksheet names (verify).</param>
     /// <param name="model">Decision model for this call only: a preset (ms11, luna) or a model ID.</param>
     /// <param name="account">GitHub login whose gh token authenticates this call.</param>
     /// <param name="escalate">Escalation for this call only: auto, luna, ms11, none, or a model ID.</param>
-    [McpServerTool(Name = "excel_choose", Title = "Choose Worksheet", Destructive = true, Idempotent = false)]
-    [Description("Decide worksheet operations from a goal. suggest: returns a worksheet and sheet operation; it is advisory unless execute=true, which requires every step to be selected and validates every step's args before any action runs; steps then run in order and stop at the first failure. run: resolves each step against the current worksheets, executes it, then resolves the next step (outcome completed, abstained, stuck, stale or failed; completed steps are not undone). verify: checks an expectation against the current worksheet names (outcome verified, not-verified or uncertain). Steps may be strings or {text,args} objects; only text is sent to the decision model. Deleting a worksheet removes its contents and may break references. Requires EXCELMCP_DECISIONS=on. Only permit cloud processing with permission to send the goal or expectation, worksheet names and step text.")]
+    [McpServerTool(Name = "excel_choose", Title = "Choose Workbook Operations", Destructive = true, Idempotent = false)]
+    [Description("suggest: returns a worksheet and sheet operation; advisory unless execute=true, which requires every step to be selected and validates every step's args before any action runs. Steps run in order and stop at the first failure. run: supply either steps resolved one at a time against the current worksheets, or allowed to choose and execute only approved range/table operations without discovery. Outcomes: completed, abstained, stuck, stale or failed; completed steps are not undone. verify: checks an expectation against the current worksheet names (verified, not-verified or uncertain). Deleting a worksheet removes its contents and may break references. Decisions must be enabled locally. Only permit cloud processing with permission to share the indicated inputs.")]
     [McpMeta("category", "decision")]
     [McpMeta("requiresSession", true)]
     public static Task<CallToolResult> ExcelChoose(
-        [Description("suggest: request a worksheet and operation (optionally a plan to execute). run: execute steps one at a time against the current worksheets. verify: check an expectation against the current worksheet names.")] DecisionAction action,
+        [Description("suggest: request a worksheet and operation (optionally a plan to execute). run: execute worksheet steps or choose from allowed operations. verify: check an expectation against the current worksheet names.")] DecisionAction action,
         ServiceBridge.ServiceBridge bridge,
         [Description("The active workbook session to inspect."), McpActionParameter("suggest", Required = true), McpActionParameter("run", Required = true), McpActionParameter("verify", Required = true)] string workbook_session_id,
-        [Description("Describe the intended worksheet change. Required for suggest and run."), McpActionParameter("suggest", Required = true), McpActionParameter("run", Required = true)] string? goal = null,
-        [Description("Permit sending the goal or expectation, worksheet names, actions and optional steps to a non-local endpoint."), McpActionParameter("suggest"), McpActionParameter("run"), McpActionParameter("verify"), DefaultValue(false)] bool allow_cloud = false,
+        [Description("Describe the intended workbook outcome. Required for suggest and run."), McpActionParameter("suggest", Required = true), McpActionParameter("run", Required = true)] string? goal = null,
+        [Description("Permit sending the goal or expectation and actions plus worksheet names and step text, or approved labels and completion history, to a non-local endpoint."), McpActionParameter("suggest"), McpActionParameter("run"), McpActionParameter("verify"), DefaultValue(false)] bool allow_cloud = false,
         [Description("Minimum probability from 0.5 to 1 for selections, or for verified (its complement for not-verified)."), McpActionParameter("suggest"), McpActionParameter("run"), McpActionParameter("verify"), DefaultValue(0.75)] double threshold = 0.75,
-        [Description("Ordered steps: 1-10 for suggest, 1-20 for run (required); strings or {text,args} objects. Args are action parameters, such as newName for rename or beforeSheet for move; only text is sent to the model."), McpActionParameter("suggest"), McpActionParameter("run", Required = true)] JsonElement[]? steps = null,
+        [Description("Ordered steps: 1-10 for suggest, 1-20 for run instead of allowed; strings or {text,args} objects. Args are action parameters, such as newName for rename or beforeSheet for move; only text is sent to the model."), McpActionParameter("suggest"), McpActionParameter("run")] JsonElement[]? steps = null,
         [Description("suggest only: apply selected steps in order; requires steps. A failed operation stops later execution without undoing completed steps."), McpActionParameter("suggest"), DefaultValue(false)] bool execute = false,
         [Description("verify only: expectation to check against the current worksheet names, at most 500 characters."), McpActionParameter("verify", Required = true)] string? expectation = null,
         [Description("Decision model for this call only: a preset (ms11, luna) or a model ID."), McpActionParameter("suggest"), McpActionParameter("run"), McpActionParameter("verify")] string? model = null,
         [Description("GitHub login whose gh token authenticates this call (gh authentication only)."), McpActionParameter("suggest"), McpActionParameter("run"), McpActionParameter("verify")] string? account = null,
         [Description("Escalation for this call only: auto, luna, ms11, none, or a model ID."), McpActionParameter("suggest"), McpActionParameter("run"), McpActionParameter("verify")] string? escalate = null,
+        [Description("run only, instead of steps: " + AllowedWorkbookAction.Help), McpActionParameter("run")] JsonElement[]? allowed = null,
         CancellationToken cancellationToken = default)
     {
         var actionName = action switch
@@ -84,12 +86,14 @@ public static class ExcelDecisionTool
                 throw new ArgumentException("expectation must be at most 500 characters.");
             if (!double.IsFinite(threshold) || threshold is < 0.5 or > 1)
                 throw new ArgumentException("threshold must be a finite number between 0.5 and 1.");
+            if (allowed is not null && action != DecisionAction.Run)
+                throw new ArgumentException("allowed is only valid for run.");
 
             using var overrides = LocalDecision.Override(model, account, escalate);
             return action switch
             {
                 DecisionAction.Run => await RunAsync(
-                    bridge, workbook_session_id, goal!, steps, allow_cloud, threshold, cancellationToken),
+                    bridge, workbook_session_id, goal!, steps, allowed, allow_cloud, threshold, cancellationToken),
                 DecisionAction.Verify => await VerifyAsync(
                     bridge, workbook_session_id, expectation!, allow_cloud, threshold, cancellationToken),
                 _ => await SuggestAsync(
@@ -225,40 +229,50 @@ public static class ExcelDecisionTool
         string workbook_session_id,
         string goal,
         JsonElement[]? steps,
+        JsonElement[]? allowed,
         bool allow_cloud,
         double threshold,
         CancellationToken cancellationToken)
     {
         const string Command = "excel_choose.run";
-        if (steps is null)
-            return InvalidInput("run requires steps.", Command);
-
-        IReadOnlyList<RunStepInput> runSteps;
-        try
-        {
-            runSteps = WorksheetDecisionRun.CreateRunSteps(
-                null, WorksheetDecisionPlan.Parse(steps, LocalDecision.MaxRunSteps));
-        }
-        catch (ArgumentException ex)
-        {
-            return InvalidInput(ex.Message, Command);
-        }
-
-        if (EnsureEnabled(allow_cloud, Command, workbook_session_id) is { } disabled)
-            return disabled;
+        if (steps is null && allowed is null)
+            return InvalidInput("run requires steps or allowed.", Command);
+        if (steps is not null && allowed is not null)
+            return InvalidInput("allowed cannot be combined with steps.", Command);
 
         var run = new WorksheetDecisionRun(workbook_session_id, (request, ct) => SendAsync(bridge, request, ct));
         RunResult result;
         try
         {
-            result = await run.RunAsync(goal, runSteps, allow_cloud, threshold, cancellationToken);
+            if (allowed is not null)
+            {
+                result = await run.RunAllowedAsync(
+                    goal, JsonSerializer.Serialize(allowed), allow_cloud, threshold, cancellationToken);
+            }
+            else
+            {
+                var runSteps = WorksheetDecisionRun.CreateRunSteps(
+                    null, WorksheetDecisionPlan.Parse(steps!, LocalDecision.MaxRunSteps));
+                if (EnsureEnabled(allow_cloud, Command, workbook_session_id) is { } disabled)
+                    return disabled;
+                result = await run.RunAsync(goal, runSteps, allow_cloud, threshold, cancellationToken);
+            }
+        }
+        catch (ArgumentException ex)
+        {
+            return InvalidInput(ex.Message, Command);
+        }
+        catch (InvalidOperationException ex) when (allowed is not null)
+        {
+            return ResultJson.Read(null, Command, delivered: false,
+                message: ex.Message, category: "InvalidInput", sessionId: workbook_session_id);
         }
         catch (InvalidOperationException) when (run.ListFailure is { } failure)
         {
             return failure;
         }
 
-        return ResultJson.Read(WorksheetDecisionRun.SerializeRun(result, run.StepFailureCategory), Command);
+        return ResultJson.Read(run.SerializeRun(result), Command);
     }
 
     private static async Task<ResultJson> VerifyAsync(

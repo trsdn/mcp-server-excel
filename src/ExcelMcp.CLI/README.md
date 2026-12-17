@@ -79,7 +79,7 @@ for the complete workflow.
 
 ## 📋 What You Can Do
 
-ExcelMcp.CLI provides **437 operations** across 31 feature command categories including Power Query, Python in Excel, Data Model/DAX, What-If Analysis, PivotTables, Excel Tables, Charts, Drawings, VBA, Ranges, Worksheets, Workbooks, QueryTables, XML Maps, Connections, and Window Management. The separate `excelcli choose` command can suggest a worksheet and action (and apply a plan with `--execute`), `excelcli run` resolves and executes worksheet steps one at a time, and `excelcli verify` checks an expectation against the worksheet names; see [workflows](../../docs/reference/workflows.md#run-steps-and-verify-the-result).
+ExcelMcp.CLI provides **437 operations** across 31 feature command categories including Power Query, Python in Excel, Data Model/DAX, What-If Analysis, PivotTables, Excel Tables, Charts, Drawings, VBA, Ranges, Worksheets, Workbooks, QueryTables, XML Maps, Connections, and Window Management. The separate `excelcli choose` command can suggest a worksheet and action (and apply a plan with `--execute`), `excelcli run` executes worksheet steps or chooses from approved range and table operations with `--allowed`, and `excelcli verify` checks an expectation against the worksheet names; see [workflows](../../docs/reference/workflows.md#run-steps-and-verify-the-result).
 
 Drives the **actual Excel application** via COM — not a file-format parser — so live operations (Power Query refresh, recalculation, DAX evaluation, VBA execution) run for real and existing workbooks stay intact.
 

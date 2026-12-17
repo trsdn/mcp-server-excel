@@ -19,8 +19,10 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             return CliErrorOutput.WriteError("A goal is required. Use --goal <text>.");
         if (!double.IsFinite(settings.Threshold) || settings.Threshold is < 0.5 or > 1)
             return CliErrorOutput.WriteError("--threshold must be a finite number between 0.5 and 1.");
+        if (settings.Allowed is not null && (settings.Steps is { Length: > 0 } || settings.StepsJson is not null))
+            return CliErrorOutput.WriteError("--allowed cannot be combined with --step or --steps-json.");
 
-        IReadOnlyList<RunStepInput> steps;
+        IReadOnlyList<RunStepInput>? steps = null;
         try
         {
             IReadOnlyList<WorksheetDecisionPlanStep>? jsonSteps = null;
@@ -31,7 +33,8 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
                     : await File.ReadAllTextAsync(Path.GetFullPath(settings.StepsJson), cancellationToken);
                 jsonSteps = WorksheetDecisionPlan.ParseJson(json, LocalDecision.MaxRunSteps);
             }
-            steps = WorksheetDecisionRun.CreateRunSteps(settings.Steps, jsonSteps);
+            if (settings.Allowed is null)
+                steps = WorksheetDecisionRun.CreateRunSteps(settings.Steps, jsonSteps);
         }
         catch (ArgumentException ex)
         {
@@ -47,18 +50,29 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         }
 
         using var overrides = LocalDecision.Override(settings.Model, settings.Account, settings.Escalate);
-        if (DecisionCommandSupport.EnsureEnabled(settings.AllowCloud) is { } disabled)
+        if (settings.Allowed is null && DecisionCommandSupport.EnsureEnabled(settings.AllowCloud) is { } disabled)
             return disabled;
 
-        using var client = await CliCommandRuntime.Current.ClientFactory.ConnectAsync(cancellationToken);
-        var run = new WorksheetDecisionRun(settings.SessionId, (request, ct) =>
-            CliTelemetry.TrackCommandAsync(request, () => client.SendAsync(request, ct)));
-        return await DecisionCommandSupport.ReportFailuresAsync(async () =>
+        ICliRequestClient? client = null;
+        try
         {
-            var result = await run.RunAsync(
-                settings.Goal, steps, settings.AllowCloud, settings.Threshold, cancellationToken);
-            return CliResultOutput.WriteJson(WorksheetDecisionRun.SerializeRun(result, run.StepFailureCategory), "run");
-        }, run, "run", cancellationToken);
+            var run = new WorksheetDecisionRun(settings.SessionId, async (request, ct) =>
+            {
+                client ??= await CliCommandRuntime.Current.ClientFactory.ConnectAsync(ct);
+                return await CliTelemetry.TrackCommandAsync(request, () => client.SendAsync(request, ct));
+            });
+            return await DecisionCommandSupport.ReportFailuresAsync(async () =>
+            {
+                var result = settings.Allowed is { } allowed
+                    ? await run.RunAllowedAsync(settings.Goal, allowed, settings.AllowCloud, settings.Threshold, cancellationToken)
+                    : await run.RunAsync(settings.Goal, steps!, settings.AllowCloud, settings.Threshold, cancellationToken);
+                return CliResultOutput.WriteJson(run.SerializeRun(result), "run");
+            }, run, "run", cancellationToken);
+        }
+        finally
+        {
+            client?.Dispose();
+        }
     }
 
     internal sealed class Settings : CommandSettings
@@ -68,7 +82,7 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         public string SessionId { get; init; } = string.Empty;
 
         [CommandOption("--goal <GOAL>")]
-        [Description("Overall worksheet outcome; sent to the model with each step")]
+        [Description("Overall workbook outcome; sent to the model with each step")]
         public string Goal { get; init; } = string.Empty;
 
         [CommandOption("--step <TEXT>")]
@@ -79,8 +93,12 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         [Description("JSON file, or - for stdin, with steps like choose --steps: strings or {text,args} objects; appended after --step; 1-20 steps in total")]
         public string? StepsJson { get; init; }
 
+        [CommandOption("--allowed <JSON>")]
+        [Description("Instead of --step or --steps-json, let the model choose and execute from a JSON array of " + AllowedWorkbookAction.Help)]
+        public string? Allowed { get; init; }
+
         [CommandOption("--allow-cloud")]
-        [Description("Allow cloud inference, sending the goal, worksheet names, actions and step text")]
+        [Description("Allow cloud inference using the goal and actions plus worksheet names and steps, or approved labels and completion history")]
         public bool AllowCloud { get; init; }
 
         [CommandOption("--threshold <THRESHOLD>")]

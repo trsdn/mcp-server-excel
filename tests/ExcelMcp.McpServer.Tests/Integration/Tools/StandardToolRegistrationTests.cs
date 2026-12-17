@@ -62,6 +62,11 @@ public sealed class StandardToolRegistrationTests(ITestOutputHelper output)
         Assert.Contains("array", planSteps.ToString(), StringComparison.Ordinal);
         Assert.Contains("string", planSteps.ToString(), StringComparison.Ordinal);
         Assert.Contains("object", planSteps.ToString(), StringComparison.Ordinal);
+        var allowed = decisionProperties.GetProperty("allowed");
+        Assert.Contains("array", allowed.ToString(), StringComparison.Ordinal);
+        Assert.Contains("range.set-values", allowed.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("allowed", byName["excel_choose"].JsonSchema.GetProperty("required")
+            .EnumerateArray().Select(value => value.GetString()));
         Assert.DoesNotContain("steps", byName["excel_choose"].JsonSchema.GetProperty("required")
             .EnumerateArray().Select(value => value.GetString()));
         Assert.Contains("workbook_session_id", byName["excel_choose"].JsonSchema.GetProperty("required")

@@ -70,6 +70,30 @@ undone. Check the result with `excelcli -q verify -s <id> --expect "<text>"`
 (MCP `action:"verify",expectation:...`): `verified`, `not-verified` or
 `uncertain`, always exit 0.
 
+## Choose from approved range and table operations
+
+Instead of steps, pass `excelcli -q run -s <id> --goal "<goal>" --allowed '<JSON>'`
+or `excel_choose(action:"run",workbook_session_id:...,goal:...,allowed:[...])`.
+Supply 1-20 complete, approved operations with unique labels, for example:
+
+```json
+[{"label":"enter approved figures","action":"range.set-values","args":{"sheetName":"Summary","rangeAddress":"B2:C2","values":[[10,20]]}}]
+```
+
+The model sees the goal, labels, actions and completion history only. Keep
+private names and values in `args`; use the same cloud consent rules. There is
+no discovery. Each selection executes immediately, at most once. The model can
+reorder operations or stop early; inspect `steps` and `completedSteps`. Use
+`batch` for a fixed sequence. Earlier changes are not undone.
+
+Only `range.get-values`, `range.set-values` (no `overwritePolicy`),
+`range.set-number-format`, `table.read` and `table.toggle-totals`
+(`tableName`, `showTotals` boolean) are supported. Use exact local names, one
+A1 cell or rectangle, and only rectangular 2D arrays of literal text, finite
+numbers or booleans (up to 10,000 cells). No formulas, files or session overrides.
+Use each action only once per range or table. Range writes reject existing content.
+Never retry an unconfirmed write without checking the workbook.
+
 ## The routine: about three calls
 
 1. **Open and look** in one batch. Start the batch with `session.open`; later
