@@ -712,6 +712,64 @@ public sealed class InProcessCliCommandTests
     }
 
     [Fact]
+    public async Task Run_AllowedDisconnectedWriteIsNotReportedAsSafeToRepeat()
+    {
+        using var server = new DecisionHttpServer();
+        using var settings = new DecisionEnvironment(server.Endpoint);
+        var responder = server.RespondInOrderAsync(
+            """{"answers":{"q0":{"choice":"c0","confidence":0.97}}}""");
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            Success = false,
+            ErrorCategory = "ExcelDisconnected",
+            ErrorMessage = "The workbook change could not be confirmed."
+        });
+        var output = new StringWriter();
+        const string allowed = """[{"label":"Enter approved figures","action":"range.set-values","args":{"sheetName":"PrivateSheet","rangeAddress":"D7","values":[["PrivateValue"]]}}]""";
+        var exit = await Program.RunAsync(
+            ["run", "--session", "session-1", "--goal", "Fill totals", "--allowed", allowed],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        await responder.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, exit);
+        Assert.DoesNotContain("Private", Assert.Single(server.RequestBodies), StringComparison.Ordinal);
+        Assert.Equal("range.set-values", Assert.Single(factory.Requests).Command);
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.Equal("ExcelDisconnected", result.RootElement.GetProperty("error").GetProperty("category").GetString());
+        Assert.Equal("unknown", result.RootElement.GetProperty("partialState").GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task Run_AllowedValidatesAllPairsAndConsentBeforeConnecting()
+    {
+        using var settings = new DecisionEnvironment("https://decision.invalid/");
+        const string pair = """{"label":"inspect","action":"table.read","args":{"tableName":"Orders"}}""";
+        const string invalid = """{"label":"write","action":"range.set-values","args":{"sheetName":"Summary","rangeAddress":"A1","values":[["=1+1"]]}}""";
+        (string[] Options, string Expected)[] cases =
+        [
+            (["--allowed", $"[{pair}]", "--step", "remove Summary"], "cannot be combined"),
+            (["--allowed", $"[{pair}]", "--steps-json", "-"], "cannot be combined"),
+            (["--allowed", $"[{pair},{invalid}]"], "literal"),
+            (["--allowed", $"[{pair}]"], "cloud consent")
+        ];
+        foreach (var (options, expected) in cases)
+        {
+            var factory = new RecordingClientFactory();
+            var output = new StringWriter();
+            var exit = await Program.RunAsync(
+                ["--quiet", "run", "--session", "session-1", "--goal", "review", .. options],
+                CreateRuntime(factory, output, new StringWriter()));
+
+            Assert.Equal(1, exit);
+            Assert.Equal(0, factory.ConnectionCount);
+            using var result = JsonDocument.Parse(output.ToString());
+            var error = result.RootElement.GetProperty("error");
+            Assert.Equal("InvalidInput", error.GetProperty("category").GetString());
+            Assert.Contains(expected, error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Run_InvalidStepsAreRejectedBeforeConnecting()
     {
         using var settings = new DecisionEnvironment("http://127.0.0.1:1/decision/");

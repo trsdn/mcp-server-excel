@@ -152,7 +152,7 @@ internal sealed class Program
                 .WithDescription("Suggest worksheet actions for a goal; optionally execute selected steps with --execute.");
 
             config.AddCommand<RunCommand>("run")
-                .WithDescription("Run worksheet steps one at a time: each step is resolved against the current worksheets, executed, then the next step is resolved.");
+                .WithDescription("Resolve and execute steps against current worksheets, or choose and execute approved range and table operations with --allowed.");
 
             config.AddCommand<VerifyCommand>("verify")
                 .WithDescription("Check an expectation against the current worksheet names; prints verified, not-verified or uncertain.");

@@ -478,7 +478,8 @@ public static class RangeHelpers
         && startRow >= 1
         && endRow >= 1;
 
-    private static bool TryParseCellReference(string reference, out int column, out int row)
+    /// <summary>Parses one A1 cell reference within Excel's row and column limits.</summary>
+    public static bool TryParseCellReference(string reference, out int column, out int row)
     {
         column = 0;
         row = 0;

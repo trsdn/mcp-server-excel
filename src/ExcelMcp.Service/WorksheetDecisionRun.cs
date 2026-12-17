@@ -8,8 +8,7 @@ using Sbroenne.ExcelMcp.Generated;
 namespace Sbroenne.ExcelMcp.Service;
 
 /// <summary>
-/// Run and verify wiring shared by the CLI and the MCP server: observations are the worksheet candidates that
-/// choose uses, and each run step executes exactly like one choose --execute step.
+/// Shared run and verify wiring. Worksheet steps observe live candidates; allowed operations never discover targets.
 /// </summary>
 internal sealed class WorksheetDecisionRun(
     string sessionId,
@@ -20,12 +19,14 @@ internal sealed class WorksheetDecisionRun(
     internal const string InvalidListMessage = "Service returned an invalid worksheet list response.";
 
     private IReadOnlyList<string>? _knownNames;
+    private ResultJson? _allowedFailure;
+    private bool _unconfirmedWrite;
 
     /// <summary>The worksheet list failure that stopped the last observation, if any.</summary>
     internal ResultJson? ListFailure { get; private set; }
 
     /// <summary>Error category of the most recent failed run step.</summary>
-    internal string? StepFailureCategory { get; private set; }
+    private string? StepFailureCategory { get; set; }
 
     internal static IReadOnlyList<RunStepInput> CreateRunSteps(
         IEnumerable<string>? texts,
@@ -71,6 +72,21 @@ internal sealed class WorksheetDecisionRun(
             WorksheetDecisionCandidates.DecisionActionDescriptions,
             cancellationToken);
 
+    internal Task<RunResult> RunAllowedAsync(
+        string goal,
+        string allowed,
+        bool allowCloud,
+        double threshold,
+        CancellationToken cancellationToken)
+    {
+        var requests = new Dictionary<AllowedAction, ServiceRequest>();
+        return LocalDecision.RunAllowedAsync(
+            goal, allowed,
+            operation => requests.Add(operation, AllowedWorkbookAction.CreateRequest(operation, sessionId)),
+            (operation, ct) => ExecuteAsync(requests[operation], null, ct),
+            allowCloud, threshold, cancellationToken);
+    }
+
     internal async Task<(VerifyResult Result, long CollectMs, long TotalMs)> VerifyAsync(
         string expectation,
         bool allowCloud,
@@ -89,20 +105,30 @@ internal sealed class WorksheetDecisionRun(
         return (result, collectMs, timer.ElapsedMilliseconds);
     }
 
-    internal static string SerializeRun(RunResult result, string? failureCategory)
+    internal string SerializeRun(RunResult result)
     {
         var payload = new JsonObject { ["success"] = result.Outcome != "failed" };
         foreach (var (name, value) in JsonSerializer.SerializeToNode(result, ServiceProtocol.JsonOptions)!.AsObject())
             payload[name] = value?.DeepClone();
         if (result.Outcome == "failed")
         {
-            payload["errorMessage"] = (result.Steps.Count > 0 ? result.Steps[^1].Error : null) ?? "A run step failed.";
-            payload["errorCategory"] = failureCategory ?? "OperationFailed";
-            payload["partialState"] = new JsonObject
+            var last = result.Steps.Count > 0 ? result.Steps[^1] : null;
+            payload["errorMessage"] = last?.Error ?? "A run step failed.";
+            payload["errorCategory"] = StepFailureCategory ?? last?.ErrorCategory ?? "OperationFailed";
+            var partial = new JsonObject
             {
-                ["outcome"] = result.CompletedSteps > 0 ? "partial" : "notExecuted",
+                ["outcome"] = _unconfirmedWrite ? "unknown" : result.CompletedSteps > 0 ? "partial" : "notExecuted",
                 ["completedSteps"] = result.CompletedSteps
             };
+            if (_allowedFailure is { } failure)
+            {
+                partial["failedStep"] = JsonNode.Parse(failure.ToToolJson());
+                if (failure.MayStillBeRunning)
+                    partial["outcome"] = "unknown";
+                else if (failure.PartialState is not null)
+                    partial["outcome"] = "partial";
+            }
+            payload["partialState"] = partial;
         }
 
         return payload.ToJsonString(ServiceProtocol.JsonOptions);
@@ -132,7 +158,7 @@ internal sealed class WorksheetDecisionRun(
         return new RunObservation(targets, WorksheetDecisionCandidates.Actions, string.Join('\n', targets.Keys));
     }
 
-    private async Task<object?> ActAsync(
+    private Task<object?> ActAsync(
         IReadOnlyList<RunStepInput> steps,
         RunStepInput step,
         string target,
@@ -150,7 +176,14 @@ internal sealed class WorksheetDecisionRun(
             sessionId,
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
 
+        return ExecuteAsync(request, target, cancellationToken);
+    }
+
+    private async Task<object?> ExecuteAsync(
+        ServiceRequest request, string? worksheetTarget, CancellationToken cancellationToken)
+    {
         StepFailureCategory = "Connectivity";
+        _unconfirmedWrite = worksheetTarget is null && ServiceRegistry.GetResultContract(request.Command) is not { ReadOnly: true };
         ServiceResponse response;
         try
         {
@@ -161,30 +194,45 @@ internal sealed class WorksheetDecisionRun(
             StepFailureCategory = "Timeout";
             throw;
         }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             StepFailureCategory = "Timeout";
+            if (worksheetTarget is null)
+                throw new TimeoutException(ex.Message, ex);
             throw;
+        }
+        catch (HttpRequestException ex) when (worksheetTarget is null)
+        {
+            throw new IOException(ex.Message, ex);
         }
 
         StepFailureCategory = "InvalidResponse";
+        if (worksheetTarget is null && response.Success && response.Result is null &&
+            ServiceRegistry.GetResultContract(request.Command) is { ReadOnly: true })
+            throw new InvalidOperationException($"Read operation '{request.Command}' returned no result.");
         var outcome = Read(response, request.Command);
         if (!outcome.Success)
         {
             StepFailureCategory = outcome.Error?["category"]?.GetValue<string>() ?? "OperationFailed";
-            var message = outcome.Error?["message"]?.GetValue<string>() ?? "The worksheet action failed.";
+            var message = outcome.Error?["message"]?.GetValue<string>() ?? "The workbook action failed.";
+            if (worksheetTarget is null)
+            {
+                _allowedFailure = outcome;
+                throw new InvalidOperationException(message);
+            }
             var (names, _) = await ListAsync(cancellationToken);
-            if (names is not null && !names.Contains(target, StringComparer.OrdinalIgnoreCase))
+            if (names is not null && !names.Contains(worksheetTarget, StringComparer.OrdinalIgnoreCase))
             {
                 _knownNames = names;
                 StepFailureCategory = "NotFound";
-                throw new StaleTargetException($"Worksheet '{target}' no longer exists. {message}");
+                throw new StaleTargetException($"Worksheet '{worksheetTarget}' no longer exists. {message}");
             }
 
             throw new InvalidOperationException(message);
         }
 
         StepFailureCategory = null;
+        _unconfirmedWrite = false;
         if (response.Result is null)
             return null;
         using var document = JsonDocument.Parse(response.Result);

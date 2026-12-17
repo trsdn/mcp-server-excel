@@ -1,3 +1,6 @@
+using System.Text.Json;
+using LocalDecisions;
+using Sbroenne.ExcelMcp.Generated;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.Service.Tests;
@@ -70,4 +73,50 @@ public sealed class WorksheetDecisionCandidatesTests
         Assert.Contains("1-10", exception.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("range.get-values", """{"sheetName":"Order details","rangeAddress":"$XFD$1048576"}""")]
+    [InlineData("range.set-values", """{"sheetName":"Q1","rangeAddress":"B2:D2","values":[["Code",-2.75,true]]}""")]
+    [InlineData("range.set-number-format", """{"sheetName":"Q1","rangeAddress":"C2:C5","formatCode":"0.00%"}""")]
+    [InlineData("table.read", """{"tableName":"Orders"}""")]
+    [InlineData("table.toggle-totals", """{"tableName":"Orders","showTotals":false}""")]
+    public void AllowedAction_BindsOnlyTheApprovedArgumentsToTheCurrentSession(string action, string args)
+    {
+        using var document = JsonDocument.Parse(args);
+        var request = AllowedWorkbookAction.CreateRequest(new AllowedAction("public label", action, document.RootElement), "current");
+
+        Assert.Equal("current", request.SessionId);
+        Assert.Equal(action, request.Command);
+        Assert.True(ServiceRegistry.GetMcpOperation(request.Command)?.RequiresSession);
+        Assert.Equal(args, request.Args);
+    }
+
+    [Theory]
+    [InlineData("session.close", """{"save":true}""")]
+    [InlineData("table.list", "{}")]
+    [InlineData("table.read", """{"tableName":"Orders","sessionId":"other"}""")]
+    [InlineData("table.read", """{"tableName":"Orders","tableName":"Other"}""")]
+    [InlineData("table.read", """{"tableName":"[Other.xlsx]Orders"}""")]
+    [InlineData("table.toggle-totals", """{"tableName":"Orders","showTotals":"true"}""")]
+    [InlineData("table.append", """{"tableName":"Orders","rows":[[1]]}""")]
+    [InlineData("range.set-values", """{"sheetName":"Data","rangeAddress":"A1:A2","values":[[1],[2,3]]}""")]
+    [InlineData("range.set-values", """{"sheetName":"Data","rangeAddress":"A1","values":[["  =1+2"]]}""")]
+    [InlineData("range.set-values", """{"sheetName":"Data","rangeAddress":"A1","values":[[{"text":"bad"}]]}""")]
+    [InlineData("range.set-values", """{"sheetName":"Data","rangeAddress":"A1","values":[[1e999]]}""")]
+    [InlineData("range.get-values", """{"sheetName":"","rangeAddress":"LocalName"}""")]
+    [InlineData("range.get-values", """{"sheetName":"[Other.xlsx]Data","rangeAddress":"A1"}""")]
+    [InlineData("range.get-values", """{"sheetName":"Data","rangeAddress":"Other!A1"}""")]
+    [InlineData("range.get-values", """{"sheetName":"Data","rangeAddress":"A1,B2"}""")]
+    [InlineData("range.get-values", """{"sheetName":"Data","rangeAddress":"XFE1"}""")]
+    [InlineData("range.get-values", """{"sheetName":"Data","rangeAddress":"A1:XFD1048576"}""")]
+    [InlineData("range.set-values", """{"sheetName":"Data","rangeAddress":"A1","valuesFile":"rows.csv"}""")]
+    [InlineData("range.set-values", """{"sheetName":"Data","rangeAddress":"A1","values":[[1]],"overwritePolicy":"allow"}""")]
+    [InlineData("range.set-values", """{"sheetName":"Data","rangeAddress":"A1:A2","values":[[1,2]]}""")]
+    [InlineData("range.set-number-format", """{"sheetName":"Data","rangeAddress":"A1","formatCode":false}""")]
+    public void AllowedAction_RejectsUnapprovedCommandsSelectorsAndValues(string action, string args)
+    {
+        using var document = JsonDocument.Parse(args);
+        var operation = new AllowedAction("public label", action, document.RootElement);
+
+        Assert.Throws<ArgumentException>(() => AllowedWorkbookAction.CreateRequest(operation, "current"));
+    }
 }

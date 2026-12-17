@@ -409,6 +409,38 @@ public sealed class ExcelDecisionToolTests
     }
 
     [Fact]
+    public async Task ExcelChoose_AllowedValidatesEveryEntryAndConsentWithoutAcquiringBackend()
+    {
+        using var settings = new DecisionEnvironment("https://decision.invalid/");
+        using var bridge = new Bridge(() => throw new InvalidOperationException("The backend must not be acquired."));
+        var allowed = CreateJsonSteps("""
+            [
+              {"label":"inspect","action":"range.get-values","args":{"sheetName":"Orders","rangeAddress":"A1"}},
+              {"label":"totals","action":"table.toggle-totals","args":{"tableName":"Orders","showTotals":true,"sessionId":"other"}}
+            ]
+            """);
+
+        var mixed = await ExcelDecisionTool.ExcelChoose(
+            DecisionAction.Run, bridge, "current", "inspect", steps: CreateSteps("delete"), allowed: allowed);
+        var invalid = await ExcelDecisionTool.ExcelChoose(
+            DecisionAction.Run, bridge, "current", "inspect", allowed: allowed);
+        var denied = await ExcelDecisionTool.ExcelChoose(
+            DecisionAction.Run, bridge, "current", "inspect", allowed: [allowed[0]]);
+
+        AssertError(mixed, "cannot be combined");
+        AssertError(invalid, "table.toggle-totals requires exactly");
+        AssertError(denied, "cloud consent");
+
+        static void AssertError(ModelContextProtocol.Protocol.CallToolResult result, string message)
+        {
+            Assert.True(result.IsError);
+            var content = result.StructuredContent!.Value;
+            Assert.Equal("InvalidInput", content.GetProperty("errorCategory").GetString());
+            Assert.Contains(message, content.GetProperty("errorMessage").GetString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task ExcelChoose_RunRequiresOneToTwentyStepsBeforeAcquiringBackend()
     {
         using var settings = new DecisionEnvironment("http://127.0.0.1:1/decision/");

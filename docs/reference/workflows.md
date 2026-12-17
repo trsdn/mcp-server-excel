@@ -79,6 +79,52 @@ repeat `--step`, and/or add `--steps-json <file|->` with the same strings or
 result, `completedSteps`, escalations, tokens and `timingsMs`. Completed steps
 are not undone; only `failed` makes the call fail.
 
+### Choose from approved range and table operations
+
+Use `excelcli run -s <SESSION> --goal "<goal>" --allowed '<JSON>'` or
+`excel_choose(action:"run",workbook_session_id:...,goal:...,allowed:[...])`
+instead of `--step`, `--steps-json` or MCP `steps`. Pass 1-20 complete
+operations with unique labels of 1-200 characters. For example:
+
+```json
+[
+  {"label":"enter the approved figures","action":"range.set-values","args":{"sheetName":"Summary","rangeAddress":"B2:C2","values":[[10,20]]}},
+  {"label":"show totals on the orders table","action":"table.toggle-totals","args":{"tableName":"Orders","showTotals":true}}
+]
+```
+
+The model chooses the next complete operation, not individual targets or
+arguments. It may choose a subset and reorder it. Each selection executes
+immediately, at most once, in the supplied session. No targets are discovered.
+Check `steps`, `completedSteps` and `outcome`: `completed` can mean the model
+stopped early. A failure or abstention stops the run without undoing edits.
+Use `batch` instead when every operation must run in a fixed order.
+
+Keep the goal and labels safe to share: the decision provider sees them, the
+action names and completion history, not `args`, session IDs or results.
+The same settings, confidence threshold and cloud consent apply. All entries
+are validated locally before inference. Only these exact nested keys are allowed:
+
+| `action` | `args` |
+| --- | --- |
+| `range.get-values` | `sheetName`, `rangeAddress` |
+| `range.set-values` | `sheetName`, `rangeAddress`, `values` matching the rectangle |
+| `range.set-number-format` | `sheetName`, `rangeAddress`, `formatCode` (1-255 printable characters) |
+| `table.read` | `tableName` |
+| `table.toggle-totals` | `tableName`, `showTotals` (boolean) |
+
+Use an exact local worksheet name and one unqualified A1 cell or rectangle,
+or a table name beginning with a letter or underscore and containing only
+letters, digits, underscores and dots. Ranges and inline matrices are limited
+to 10,000 cells. `values` must be a nonempty rectangular 2D array of
+finite numbers, booleans or literal text; no nulls, formulas, file inputs or
+text starting with `=`, `+`, `-` or `@` after whitespace. `range.set-values`
+rejects occupied destinations. Excel checks target existence at execution.
+If a write cannot be confirmed (`partialState.outcome` is `unknown`), inspect the
+workbook before retrying. Table appends are not eligible for reordering.
+
+### Verify worksheet names
+
 `excelcli verify -s <SESSION> --expect "<text>"` (MCP action `verify` with
 `expectation`) checks at most 500 characters against the current worksheet
 names and returns `verified`, `not-verified` or `uncertain` with the
