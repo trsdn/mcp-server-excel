@@ -49,6 +49,7 @@
     "rangeedit": ["range_edit"],
     "rangeformat": ["range_format"],
     "rangelink": ["range_link"],
+    "run": ["excel_choose"],
     "screenshot": ["screenshot"],
     "service": ["service"],
     "session": ["file"],
@@ -58,6 +59,7 @@
     "table": ["table"],
     "tablecolumn": ["table_column"],
     "vba": ["vba"],
+    "verify": ["verify"],
     "window": ["window"],
     "workbook": ["workbook"],
     "worksheetstyle": ["worksheet_style"],
@@ -252,7 +254,16 @@
     "excel_choose": {
       "feature": "other",
       "actions": {
-        "suggest": "light"
+        "run": "medium",
+        "suggest": "light",
+        "verify": "light"
+      }
+    },
+    "verify": {
+      "feature": "other",
+      "cliOnly": true,
+      "actions": {
+        "run": "light"
       }
     },
     "file": {

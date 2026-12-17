@@ -13,7 +13,7 @@ internal sealed class Program
     private static readonly string[] VersionFlags = ["--version", "-v"];
     private static readonly string[] QuietFlags = ["--quiet", "-q"];
     private static readonly HashSet<string> StdinSentinelOptions = new(
-        ["--input", "-i", "--values", "--formulas", "--formats", "--rows"],
+        ["--input", "-i", "--values", "--formulas", "--formats", "--rows", "--steps-json"],
         StringComparer.OrdinalIgnoreCase);
 
     private static Task<int> Main(string[] args) => RunEntryPointAsync(args);
@@ -151,6 +151,12 @@ internal sealed class Program
             config.AddCommand<ChooseCommand>("choose")
                 .WithDescription("Suggest worksheet actions for a goal; optionally execute selected steps with --execute.");
 
+            config.AddCommand<RunCommand>("run")
+                .WithDescription("Run worksheet steps one at a time: each step is resolved against the current worksheets, executed, then the next step is resolved.");
+
+            config.AddCommand<VerifyCommand>("verify")
+                .WithDescription("Check an expectation against the current worksheet names; prints verified, not-verified or uncertain.");
+
             config.AddBranch("decision", branch =>
             {
                 branch.SetDescription("Inspect and configure the local worksheet-decision settings.");
@@ -163,7 +169,7 @@ internal sealed class Program
                 branch.AddCommand<DecisionResetCommand>("reset")
                     .WithDescription("Delete the local decision configuration.");
                 branch.AddCommand<DecisionSetCommand>("set")
-                    .WithDescription("Set local decision endpoint, format, model, authentication, or escalation settings.");
+                    .WithDescription("Set local decision preset, endpoint, format, model, authentication, gh account, or escalation settings.");
             });
 
             // Session commands

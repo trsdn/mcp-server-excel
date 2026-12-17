@@ -34,19 +34,39 @@ internal sealed class DecisionResetCommand : Command
 
 internal sealed class DecisionSetCommand : Command<DecisionSetCommand.Settings>
 {
+    internal const string Usage =
+        "Usage: excelcli decision set [--preset ms11|luna] [--endpoint <URL>] [--format systemone|decisions] " +
+        "[--model <MODEL>] [--auth gh|none|env:VARIABLE] [--account <LOGIN>] [--escalate auto|luna|ms11|none|<MODEL>]";
+
     public override int Execute(
-        CommandContext context, Settings settings, CancellationToken cancellationToken) =>
-        DecisionCommandOutput.Write(
+        CommandContext context, Settings settings, CancellationToken cancellationToken)
+    {
+        if (settings.Preset is null && settings.Endpoint is null && settings.Format is null && settings.Model is null &&
+            settings.Auth is null && settings.Account is null && settings.Escalate is null)
+        {
+            CliCommandRuntime.Current.Error.WriteLine(Usage);
+            return CliErrorOutput.WriteError(
+                "Nothing to set. Pass --preset ms11|luna, --endpoint, --format, --model, --auth, --account or --escalate.");
+        }
+
+        return DecisionCommandOutput.Write(
             () => LocalDecision.Configure(
-                settings.Endpoint,
-                settings.Format,
-                settings.Model,
-                settings.Auth,
-                settings.Escalate),
+                endpoint: settings.Endpoint,
+                format: settings.Format,
+                model: settings.Model,
+                auth: settings.Auth,
+                escalate: settings.Escalate,
+                account: settings.Account,
+                preset: settings.Preset),
             "decision.set");
+    }
 
     internal sealed class Settings : CommandSettings
     {
+        [CommandOption("--preset <PRESET>")]
+        [Description("ms11 (System One, microsoft-decision-1-1) or luna (gpt-6-luna-decisions); sets endpoint, format, model and gh auth, which other options then override")]
+        public string? Preset { get; init; }
+
         [CommandOption("--endpoint <URL>")]
         [Description("HTTPS endpoint or loopback HTTP endpoint")]
         public string? Endpoint { get; init; }
@@ -63,8 +83,12 @@ internal sealed class DecisionSetCommand : Command<DecisionSetCommand.Settings>
         [Description("Authentication: gh, none, or env:VARIABLE")]
         public string? Auth { get; init; }
 
+        [CommandOption("--account <LOGIN>")]
+        [Description("GitHub login whose gh token is used (gh authentication only); empty clears it")]
+        public string? Account { get; init; }
+
         [CommandOption("--escalate <MODEL>")]
-        [Description("Escalation model, auto, or none")]
+        [Description("Escalation: auto, luna, ms11, none, or a model ID")]
         public string? Escalate { get; init; }
     }
 }

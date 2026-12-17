@@ -12,6 +12,16 @@ internal static class WorksheetDecisionCandidates
         "sheet.move"
     ];
 
+    // Benchmarked against the live decision model: bare verbs abstain on paraphrases such as "call the budget sheet ...".
+    internal static IReadOnlyDictionary<string, string> DecisionActionDescriptions { get; } =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["sheet.rename"] = "rename a sheet, e.g. call it or name it something else",
+            ["sheet.copy"] = "make a copy (duplicate) of a sheet",
+            ["sheet.delete"] = "delete or remove a sheet",
+            ["sheet.move"] = "move a sheet to another position in the workbook"
+        };
+
     internal static IReadOnlyDictionary<string, string> CreateTargets(IEnumerable<string?> sheetNames)
     {
         var targets = new Dictionary<string, string>(StringComparer.Ordinal);

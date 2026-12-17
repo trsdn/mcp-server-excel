@@ -37,9 +37,11 @@ internal sealed class ChooseCommand : AsyncCommand<ChooseCommand.Settings>
         if (settings.Execute && steps is null)
             return CliErrorOutput.WriteError("--execute requires --steps.");
 
+        using var overrides = LocalDecision.Override(settings.Model, settings.Account, settings.Escalate);
+        var total = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            LocalDecision.EnsureEnabled(settings.AllowCloud);
+            LocalDecision.EnsureEnabled(settings.AllowCloud, prefetch: true);
         }
         catch (InvalidOperationException ex)
         {
@@ -87,6 +89,7 @@ internal sealed class ChooseCommand : AsyncCommand<ChooseCommand.Settings>
         }
 
         string result;
+        var collectMs = total.ElapsedMilliseconds;
         try
         {
             if (steps is null)
@@ -98,7 +101,9 @@ internal sealed class ChooseCommand : AsyncCommand<ChooseCommand.Settings>
                     WorksheetDecisionCandidates.Actions,
                     settings.AllowCloud,
                     settings.Threshold,
-                    cancellationToken: cancellationToken);
+                    WorksheetDecisionCandidates.DecisionActionDescriptions,
+                    cancellationToken);
+                var decideMs = total.ElapsedMilliseconds - collectMs;
                 result = JsonSerializer.Serialize(new
                 {
                     success = true,
@@ -111,7 +116,8 @@ internal sealed class ChooseCommand : AsyncCommand<ChooseCommand.Settings>
                     decisionMs = decision.DecisionMs,
                     escalated = decision.Escalated,
                     inputTokens = decision.InputTokens,
-                    outputTokens = decision.OutputTokens
+                    outputTokens = decision.OutputTokens,
+                    timingsMs = new { collect = collectMs, decide = decideMs, total = total.ElapsedMilliseconds }
                 }, ServiceProtocol.JsonOptions);
             }
             else
@@ -124,10 +130,16 @@ internal sealed class ChooseCommand : AsyncCommand<ChooseCommand.Settings>
                     steps.Select(step => step.Text).ToArray(),
                     settings.AllowCloud,
                     settings.Threshold,
-                    cancellationToken: cancellationToken);
+                    WorksheetDecisionCandidates.DecisionActionDescriptions,
+                    cancellationToken);
+                var decideMs = total.ElapsedMilliseconds - collectMs;
                 var executions = settings.Execute
                     ? await ExecutePlanAsync(plan.Steps, steps, settings.SessionId, client, cancellationToken)
                     : plan.Steps.Select(_ => StepExecution.NotRun).ToArray();
+                var timings = new JsonObject { ["collect"] = collectMs, ["decide"] = decideMs };
+                if (settings.Execute)
+                    timings["execute"] = total.ElapsedMilliseconds - collectMs - decideMs;
+                timings["total"] = total.ElapsedMilliseconds;
                 var failure = executions.FirstOrDefault(execution => execution.Failed);
                 var payload = new JsonObject
                 {
@@ -138,7 +150,8 @@ internal sealed class ChooseCommand : AsyncCommand<ChooseCommand.Settings>
                     ["decisionMs"] = plan.DecisionMs,
                     ["escalations"] = plan.Escalations,
                     ["inputTokens"] = plan.InputTokens,
-                    ["outputTokens"] = plan.OutputTokens
+                    ["outputTokens"] = plan.OutputTokens,
+                    ["timingsMs"] = timings
                 };
                 if (failure is not null)
                 {
@@ -368,5 +381,17 @@ internal sealed class ChooseCommand : AsyncCommand<ChooseCommand.Settings>
         [CommandOption("--execute")]
         [Description("Execute selected steps in order after the decision; requires --steps")]
         public bool Execute { get; init; }
+
+        [CommandOption("--model <MODEL>")]
+        [Description("Decision model for this call only: a preset (ms11, luna) or a model ID")]
+        public string? Model { get; init; }
+
+        [CommandOption("--account <LOGIN>")]
+        [Description("GitHub login whose gh token authenticates this call (gh authentication only)")]
+        public string? Account { get; init; }
+
+        [CommandOption("--escalate <MODEL>")]
+        [Description("Escalation for this call only: auto, luna, ms11, none, or a model ID")]
+        public string? Escalate { get; init; }
     }
 }

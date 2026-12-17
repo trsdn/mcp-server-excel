@@ -201,8 +201,10 @@ public sealed class McpDecisionExecutionTests(McpProgramTransportFixture fixture
                 ?? throw new InvalidOperationException("The decision request body was not captured."));
             var criteria = request.RootElement.GetProperty("questions")
                 .GetProperty(questionName).GetProperty("criteria");
+            // Action criteria carry a description ("sheet.delete: delete or remove a sheet"); targets are bare names.
             return criteria.EnumerateObject()
-                .Single(candidate => candidate.Value.GetString() == label)
+                .Single(candidate => candidate.Value.GetString() is { } value
+                    && (value == label || value.StartsWith(label + ": ", StringComparison.Ordinal)))
                 .Name;
         }
 

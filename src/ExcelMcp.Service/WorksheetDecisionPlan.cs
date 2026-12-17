@@ -8,13 +8,14 @@ internal sealed record WorksheetDecisionPlanStep(
 
 internal static class WorksheetDecisionPlan
 {
-    private const string StepsError =
-        "steps must be a JSON array containing 1-10 non-empty strings or objects with text and optional args; each text must be 1-200 characters.";
-
     private static readonly HashSet<string> SupportedArgumentNames =
         new(["newName", "targetName", "beforeSheet", "afterSheet"], StringComparer.Ordinal);
 
-    internal static IReadOnlyList<WorksheetDecisionPlanStep> ParseJson(string json)
+    internal static string StepsError(int maxSteps) =>
+        $"steps must be a JSON array containing 1-{maxSteps} non-empty strings or objects with text and optional args; each text must be 1-200 characters.";
+
+    internal static IReadOnlyList<WorksheetDecisionPlanStep> ParseJson(
+        string json, int maxSteps = LocalDecisions.LocalDecision.MaxPlanSteps)
     {
         JsonDocument document;
         try
@@ -23,24 +24,26 @@ internal static class WorksheetDecisionPlan
         }
         catch (JsonException)
         {
-            throw new ArgumentException(StepsError);
+            throw new ArgumentException(StepsError(maxSteps));
         }
 
         using (document)
-            return Parse(document.RootElement);
+            return Parse(document.RootElement, maxSteps);
     }
 
-    internal static IReadOnlyList<WorksheetDecisionPlanStep> Parse(JsonElement[] steps)
+    internal static IReadOnlyList<WorksheetDecisionPlanStep> Parse(
+        JsonElement[] steps, int maxSteps = LocalDecisions.LocalDecision.MaxPlanSteps)
     {
         ArgumentNullException.ThrowIfNull(steps);
-        return Parse(JsonSerializer.SerializeToElement(steps));
+        return Parse(JsonSerializer.SerializeToElement(steps), maxSteps);
     }
 
-    private static List<WorksheetDecisionPlanStep> Parse(JsonElement root)
+    private static List<WorksheetDecisionPlanStep> Parse(JsonElement root, int maxSteps)
     {
+        var stepsError = StepsError(maxSteps);
         if (root.ValueKind != JsonValueKind.Array ||
-            root.GetArrayLength() is < 1 or > LocalDecisions.LocalDecision.MaxPlanSteps)
-            throw new ArgumentException(StepsError);
+            root.GetArrayLength() < 1 || root.GetArrayLength() > maxSteps)
+            throw new ArgumentException(stepsError);
 
         var parsed = new List<WorksheetDecisionPlanStep>();
         foreach (var element in root.EnumerateArray())
@@ -62,13 +65,13 @@ internal static class WorksheetDecisionPlan
                     {
                         case "text" when property.Value.ValueKind == JsonValueKind.String:
                             if (hasText)
-                                throw new ArgumentException(StepsError);
+                                throw new ArgumentException(stepsError);
                             hasText = true;
                             text = property.Value.GetString();
                             break;
                         case "args" when property.Value.ValueKind == JsonValueKind.Object:
                             if (hasArgs)
-                                throw new ArgumentException(StepsError);
+                                throw new ArgumentException(stepsError);
                             hasArgs = true;
                             foreach (var argument in property.Value.EnumerateObject())
                             {
@@ -80,17 +83,17 @@ internal static class WorksheetDecisionPlan
                             }
                             break;
                         default:
-                            throw new ArgumentException(StepsError);
+                            throw new ArgumentException(stepsError);
                     }
                 }
             }
             else
             {
-                throw new ArgumentException(StepsError);
+                throw new ArgumentException(stepsError);
             }
 
             if (string.IsNullOrWhiteSpace(text) || text.Length > 200)
-                throw new ArgumentException(StepsError);
+                throw new ArgumentException(stepsError);
             if (args.Values.Any(string.IsNullOrWhiteSpace))
                 throw new ArgumentException("Step args values must be non-empty strings.");
             if (args.ContainsKey("beforeSheet") && args.ContainsKey("afterSheet"))
