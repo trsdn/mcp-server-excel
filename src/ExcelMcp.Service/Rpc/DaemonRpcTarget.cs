@@ -9,6 +9,13 @@ internal sealed class DaemonRpcTarget : IExcelDaemonRpc
     private readonly Func<ServiceRequest, Task<ServiceResponse>> _requestHandler;
     private readonly Action<ServiceRequest, ServiceResponse?>? _requestAbandoned;
 
+    internal Func<string[], string, Func<ServiceRequest, Task<ServiceResponse>>, CancellationToken, Task<string[]>>? FastCli { get; init; }
+
+    [StreamJsonRpc.JsonRpcMethod("fastCli.v1")]
+    public Task<string[]> FastCliAsync(string[] args, string input, CancellationToken token = default) =>
+        FastCli?.Invoke(args, input, request => ProcessCommandAsync(request, token), token)
+            ?? Task.FromResult(Array.Empty<string>());
+
     internal DaemonRpcTarget(
         Func<ServiceRequest, Task<ServiceResponse>> requestHandler,
         Action<ServiceRequest, ServiceResponse?>? requestAbandoned = null)

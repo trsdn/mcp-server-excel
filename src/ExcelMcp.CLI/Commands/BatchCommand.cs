@@ -147,9 +147,10 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             await CliCommandRuntime.Current.Error.FlushAsync(CancellationToken.None);
             try
             {
-                response = await CliTelemetry.TrackCommandAsync(
-                    request,
-                    () => client.SendAsync(request, cancellationToken));
+                // In-process dispatch is already measured by the controller in this invocation's scope.
+                response = client is FastInvocation
+                    ? await client.SendAsync(request, cancellationToken)
+                    : await CliTelemetry.TrackCommandAsync(request, () => client.SendAsync(request, cancellationToken));
             }
             catch (Exception ex)
             {

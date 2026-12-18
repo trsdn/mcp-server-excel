@@ -8,7 +8,7 @@ namespace Sbroenne.ExcelMcp.CLI.Infrastructure;
 /// Ensures the CLI daemon is running before sending commands.
 /// Auto-starts the daemon if not already running.
 /// </summary>
-internal static class DaemonAutoStart
+internal static partial class DaemonAutoStart
 {
     internal static readonly TimeSpan InitialPingTimeout = DaemonConnectionPolicy.InitialProbeTimeout;
     internal static readonly TimeSpan BusyDaemonConnectTimeout = TimeSpan.FromSeconds(3);
@@ -221,15 +221,6 @@ internal static class DaemonAutoStart
         Ready
     }
 
-    internal static bool RecheckStartupAfterDaemonObservation(
-        bool startupAlreadyObserved,
-        Func<bool> startupMarkerProbe)
-    {
-        ArgumentNullException.ThrowIfNull(startupMarkerProbe);
-        var startupObservedAfterDaemon = startupMarkerProbe();
-        return startupAlreadyObserved || startupObservedAfterDaemon;
-    }
-
     internal static bool ShouldContinueStartupWait(
         bool startupObserved,
         bool daemonObserved,
@@ -237,79 +228,6 @@ internal static class DaemonAutoStart
         startupObserved
         && daemonObserved
         && !startupDeadlineExpired;
-
-    /// <summary>
-    /// Checks whether a daemon process currently holds the daemon mutex for the given pipe name.
-    /// Returns true if a daemon is running (even if temporarily busy).
-    /// </summary>
-    internal static bool IsDaemonMutexHeld(string pipeName)
-    {
-        return IsMutexHeld(GetDaemonMutexName(pipeName))
-            || DaemonStartupLock.GetLegacyDaemonMutexNames(pipeName)
-                .Any(IsMutexHeld);
-    }
-
-    /// <summary>
-    /// Checks whether a CLI process currently holds the active-startup marker.
-    /// </summary>
-    internal static bool IsDaemonStartupInProgress(string pipeName)
-    {
-        return IsMutexHeld(GetDaemonStartingMarkerName(pipeName));
-    }
-
-    private static bool IsMutexHeld(string mutexName)
-    {
-        Mutex? mutex = null;
-        try
-        {
-            mutex = Mutex.OpenExisting(mutexName);
-            if (mutex.WaitOne(TimeSpan.Zero))
-            {
-                mutex.ReleaseMutex();
-                return false;
-            }
-
-            return true;
-        }
-        catch (AbandonedMutexException)
-        {
-            try { mutex?.ReleaseMutex(); }
-            catch (ApplicationException ex)
-            {
-                System.Diagnostics.Trace.TraceWarning("Abandoned startup mutex release failed: {0}", ex.Message);
-            }
-            return false;
-        }
-        catch (WaitHandleCannotBeOpenedException)
-        {
-            return false;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-        finally
-        {
-            mutex?.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// Gets the OS mutex name for the CLI daemon identified by its pipe name.
-    /// Used by both the daemon (to acquire) and the client (to detect a running daemon).
-    /// </summary>
-    internal static string GetDaemonMutexName(string pipeName) =>
-        DaemonStartupLock.GetDaemonMutexName(pipeName);
-
-    internal static string GetDaemonStartupLockName(string pipeName) =>
-        DaemonStartupLock.GetStartupMutexName(pipeName);
-
-    internal static string GetDaemonStartingMarkerName(string pipeName) =>
-        DaemonStartupLock.GetStartingMarkerName(pipeName);
 
     internal static Task<T> WithStartupLockAsync<T>(
         string pipeName,

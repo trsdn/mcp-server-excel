@@ -32,6 +32,10 @@ internal sealed class ExcelController : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly DaemonHost _host;
     private readonly DaemonHost _controlHost;
+    internal Func<string[], string, Func<ServiceRequest, Task<ServiceResponse>>, CancellationToken, Task<string[]>>? FastCli
+    {
+        init => _host.FastCli = value;
+    }
     private readonly Lock _shutdownLock = new();
     private Task<string?>? _shutdown;
     private readonly Task _poll;

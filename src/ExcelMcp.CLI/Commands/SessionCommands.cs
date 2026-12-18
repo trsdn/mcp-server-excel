@@ -255,7 +255,9 @@ internal sealed class SessionListCommand : AsyncCommand
         var request = new ServiceRequest { Command = "session.list" };
         var response = await CliTelemetry.TrackCommandAsync(
             request,
-            () => daemonConnection.SendControlRequestAsync(
+            () => CliCommandRuntime.Current.ClientFactory is FastInvocation local
+                ? local.SendAsync(request, cancellationToken)
+                : daemonConnection.SendControlRequestAsync(
                 pipeName,
                 request,
                 cancellationToken,

@@ -53,7 +53,8 @@ internal sealed class Program
     internal static async Task<int> RunAsync(
         string[] args,
         CliCommandRuntime? runtime = null,
-        bool initializeOperation = true)
+        bool initializeOperation = true,
+        CancellationToken cancellationToken = default)
     {
         if (runtime is null)
         {
@@ -214,10 +215,10 @@ internal sealed class Program
         {
             var telemetryObserver = CliCommandRuntime.Current.TelemetryObserver;
             var exitCode = await (telemetryObserver == null
-                ? CliTelemetry.TrackCliInvocationAsync(filteredArgs, () => app.RunAsync(filteredArgs))
+                ? CliTelemetry.TrackCliInvocationAsync(filteredArgs, () => app.RunAsync(filteredArgs, cancellationToken))
                 : CliTelemetry.TrackCliInvocationAsync(
                     filteredArgs,
-                    () => app.RunAsync(filteredArgs),
+                    () => app.RunAsync(filteredArgs, cancellationToken),
                     telemetryObserver));
             if (exitCode == 0 &&
                 string.Equals(filteredArgs[0], "batch", StringComparison.OrdinalIgnoreCase) &&
@@ -437,7 +438,7 @@ internal sealed class Program
         Service.ExcelController? service = null;
         try
         {
-            service = new Service.ExcelController(CliTelemetry.TrackDaemonRequestAsync);
+            service = new Service.ExcelController(CliTelemetry.TrackDaemonRequestAsync) { FastCli = FastInvocation.RunAsync };
             service.ExcelProcessObserved += process =>
                 DaemonProcessTracker.RecordExcelProcesses(pipeName, daemonIdentity,
                     [new DaemonProcessTracker.ProcessIdentity(process.ProcessId, process.StartedAtUtcFileTime)]);
