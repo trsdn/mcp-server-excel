@@ -116,7 +116,7 @@ function Get-ValidationPlan {
                 $plan.PackageComponents += @('Cli', 'Extension', 'Mcp', 'Mcpb', 'Plugins')
                 $plan.NpmTests = $true; break
             }
-            '^src/ExcelMcp\.CLI/(.*\.(csproj|props|targets)$|README\.md$)' {
+            '^src/ExcelMcp\.CLI(?:\.Native)?/(.*\.(csproj|props|targets)$|README\.md$)' {
                 $plan.PackageComponents += 'Cli'; break
             }
             '^src/ExcelMcp\.McpServer/(.*\.(csproj|props|targets)$|README\.md$)' {
@@ -250,6 +250,7 @@ function Get-ValidationPlan {
                 $owner = $Matches[1]; Add-Filter Fast $owner 'Feature=Telemetry'
                 if ($owner -eq 'CLI') { Add-Filter Process CLI 'Feature=Telemetry' }; break
             }
+            '^src/ExcelMcp\.CLI\.Native/|^scripts/Install-FastCli\.ps1$' { Add-Filter Fast CLI 'Feature=FastClient'; break }
             '^src/ExcelMcp\.CLI/Commands/BatchCommand\.cs$' { Add-Filter Fast CLI 'Feature=Batch'; break }
             '^src/ExcelMcp\.CLI/Infrastructure/CliServiceTray\.cs$' {
                 Add-Filter Process CLI 'FullyQualifiedName~CliDaemonLifecycleTests|FullyQualifiedName~CliDaemonTests'; break

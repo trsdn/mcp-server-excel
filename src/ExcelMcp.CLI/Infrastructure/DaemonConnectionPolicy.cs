@@ -2,16 +2,11 @@ using Sbroenne.ExcelMcp.Service;
 
 namespace Sbroenne.ExcelMcp.CLI.Infrastructure;
 
-internal static class DaemonConnectionPolicy
+internal static partial class DaemonConnectionPolicy
 {
-    internal const string RunningState = "running";
-    internal const string StartingState = "starting";
-    internal const string StoppedState = "stopped";
-    internal const string UnresponsiveState = "unresponsive";
-
     internal static readonly TimeSpan InitialProbeTimeout = TimeSpan.FromSeconds(2);
     internal static readonly TimeSpan StoppedConnectTimeout = TimeSpan.FromMilliseconds(100);
-    internal static readonly TimeSpan ControlTimeout = TimeSpan.FromSeconds(10);
+    internal static readonly TimeSpan ControlTimeout = FastCli.FastRoute.ControlTimeout;
     internal static readonly TimeSpan StartupReadyTimeout = TimeSpan.FromSeconds(30);
 
     internal static async Task<ServiceResponse> SendControlRequestAsync(
@@ -71,28 +66,6 @@ internal static class DaemonConnectionPolicy
         string.Equals(response.ErrorCategory, "Timeout", StringComparison.OrdinalIgnoreCase)
         || string.Equals(response.ErrorCategory, "ServiceUnavailable", StringComparison.OrdinalIgnoreCase);
 
-    internal static DaemonObservation Observe(string pipeName)
-    {
-        return Observe(
-            () => DaemonAutoStart.IsDaemonStartupInProgress(pipeName),
-            () => DaemonAutoStart.IsDaemonMutexHeld(pipeName));
-    }
-
-    internal static DaemonObservation Observe(
-        Func<bool> startupMarkerProbe,
-        Func<bool> daemonProbe)
-    {
-        ArgumentNullException.ThrowIfNull(startupMarkerProbe);
-        ArgumentNullException.ThrowIfNull(daemonProbe);
-
-        var startupInProgress = startupMarkerProbe();
-        var daemonRunning = daemonProbe();
-        startupInProgress = DaemonAutoStart.RecheckStartupAfterDaemonObservation(
-            startupInProgress,
-            startupMarkerProbe);
-        return new DaemonObservation(daemonRunning, startupInProgress);
-    }
-
     internal static DaemonFailureState ResolveFailureState(
         string pipeName,
         ServiceResponse response)
@@ -102,26 +75,6 @@ internal static class DaemonConnectionPolicy
             return new DaemonFailureState(RunningState, Running: true);
         }
 
-        var observation = Observe(pipeName);
-        if (observation.StartupInProgress)
-        {
-            return new DaemonFailureState(StartingState, Running: false);
-        }
-
-        if (observation.IsStopped)
-        {
-            return new DaemonFailureState(StoppedState, Running: false);
-        }
-
-        return new DaemonFailureState(UnresponsiveState, Running: true);
+        return ResolveTransportFailure(pipeName);
     }
-
-    internal readonly record struct DaemonObservation(
-        bool DaemonRunning,
-        bool StartupInProgress)
-    {
-        internal bool IsStopped => !DaemonRunning && !StartupInProgress;
-    }
-
-    internal readonly record struct DaemonFailureState(string Name, bool Running);
 }

@@ -29,6 +29,8 @@ internal sealed class DaemonHost : BackgroundService
     private int _activeRequests;
     private bool _disposed;
 
+    internal Func<string[], string, Func<ServiceRequest, Task<ServiceResponse>>, CancellationToken, Task<string[]>>? FastCli { get; set; }
+
     internal DaemonHost(
         Func<ServiceRequest, Task<ServiceResponse>> requestHandler,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
@@ -43,7 +45,7 @@ internal sealed class DaemonHost : BackgroundService
         _serverFactory = serverFactory ?? ServiceSecurity.CreateSecureServer;
         _maximumConnections = MaximumConnections;
         _createRpc = pipe => new JsonRpc(pipe, pipe.ReadSlice(MaximumConnectionInputBytes),
-            new DaemonRpcTarget(DispatchRequestAsync, _requestAbandoned))
+            new DaemonRpcTarget(DispatchRequestAsync, _requestAbandoned) { FastCli = FastCli })
         {
             CancelLocallyInvokedMethodsWhenConnectionIsClosed = true
         };

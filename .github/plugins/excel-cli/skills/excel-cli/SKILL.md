@@ -12,6 +12,8 @@ description: >
 If `excelcli` is not on PATH, run this plugin's `bin\start-cli.ps1` by its full
 path with the same arguments.
 
+When installed, prefer `excelcli-fast -q` for warm session open/create/list/save/close, batch (stdin or `--input`), choose, run and verify. Use `excelcli` for live progress, large batches and discovery. Never retry a write after a lost reply.
+
 ## Choosing a worksheet
 
 Use known sheet names directly. For an ambiguous rename, copy, move or delete,

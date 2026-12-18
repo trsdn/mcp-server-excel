@@ -27,6 +27,30 @@ an interactive Windows desktop.
 
 ---
 
+## Optional local NativeAOT launcher
+
+With the matching managed `excelcli.exe` on PATH, the repository SDK and Windows C++ build tools,
+run `.\scripts\Install-FastCli.ps1` from the checkout. It installs `excelcli-fast.exe` next to
+the CLI. No MCP or worker changes are required. Use `excelcli-fast -q session list`, `session
+open|create|save|close`, `choose`, `run` (including `--allowed`), `verify` or `batch` (stdin,
+`--input`, `--stop-on-error`). The warm daemon runs the existing CLI handlers and routes workbook
+requests through the controller. Decision settings and cloud consent still apply.
+
+Set `EXCELMCP_CLI_TRACE=1` to see the route on stderr. Cold/incompatible daemons, changed decision
+settings, process-local `env:` authentication, help and unsupported commands use the managed CLI before stdin is read. The fast path
+buffers output until completion (no live progress); use the managed CLI for streaming or large
+batches (63 MiB encoded request, 256 MiB reply). A lost reply is not retried: inspect state before
+resubmitting any write. A lost in-flight reply reports `partialState.outcome: "unknown"`.
+
+Windows x64 Release, managed .NET 10 vs .NET 10 NativeAOT, private fake controller pipes, no Excel
+or model. Process launch to exit, median / nearest-rank p95 in ms, 24 alternating pairs per row
+after one excluded warm-up pair. Exit, stderr and JSON matched excluding timings and route trace.
+
+| Workload | Managed | Native |
+| --- | ---: | ---: |
+| `-q session list` | 623.93 / 659.75 | 70.69 / 83.79 |
+| `-q batch --stop-on-error`, five `session.list` lines on stdin | 674.36 / 715.95 | 70.22 / 76.29 |
+
 ## 🚀 Quick Start
 
 ### Primary Installation: npm
