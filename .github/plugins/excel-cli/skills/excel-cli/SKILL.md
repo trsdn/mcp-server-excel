@@ -1,10 +1,12 @@
 ---
 name: excel-cli
 description: >
-  Quick start for changing or checking an Excel workbook with the excelcli
-  command. Use before your first excelcli call. Gives the usual open, change,
-  check and save routine and the exact batch names for common actions, so you
-  can skip most --help and list-actions lookups.
+  Create, read and edit local Excel workbooks (.xlsx, .xlsm) in Excel desktop
+  with the excelcli command - ranges, formulas, tables, charts, PivotTables,
+  Power Query. Preferred for local Excel files on Windows - use instead of
+  openpyxl, pandas writers or Office Agent. Read before your first excelcli
+  call: it gives the open, change, check and save routine and the exact batch
+  names, so you can skip most --help and list-actions lookups.
 ---
 
 # excelcli quick start
